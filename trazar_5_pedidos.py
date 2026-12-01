@@ -8,6 +8,10 @@ Para cada pedido comprueba:
   4) Estado real en MAPEX (mapexbp.his_wam_pedido_cliente + líneas)
   5) Simula la query del CLEANUP para saber si lo borraría o lo "omite"
 """
+import os
+from project_env import load_project_environment
+load_project_environment()
+
 import sys
 import json
 import time
@@ -19,8 +23,8 @@ import pyodbc
 # Salida en tiempo real (sin buffering) para ver el progreso
 print = functools.partial(builtins.print, flush=True)
 
-DB_USERCZ = 'sccz'
-DB_PASSWORDCZ = 'S@vera,CZ,2024'
+DB_USERCZ = os.getenv('OMEGAS_DB_USER_CZ', '')
+DB_PASSWORDCZ = os.getenv('OMEGAS_DB_PASSWORD_CZ', '')
 
 PEDIDOS = [p.strip() for p in (sys.argv[1:] or ['42447', '42460', '42626', '42633', '42628'])]
 

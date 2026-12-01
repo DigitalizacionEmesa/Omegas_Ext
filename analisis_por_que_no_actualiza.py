@@ -2,12 +2,16 @@
 """
 ANÁLISIS: ¿Qué datos trae MAPEX y por qué no se actualizan los timestamps?
 """
+import os
+from project_env import load_project_environment
+load_project_environment()
+
 
 import pyodbc
 import json
 
-DB_USERCZ = 'sccz'
-DB_PASSWORDCZ = 'S@vera,CZ,2024'
+DB_USERCZ = os.getenv('OMEGAS_DB_USER_CZ', '')
+DB_PASSWORDCZ = os.getenv('OMEGAS_DB_PASSWORD_CZ', '')
 
 print("=" * 90)
 print("🔍 ANÁLISIS: ¿QUÉ DATOS TRAE MAPEX Y POR QUÉ NO SE ACTUALIZAN LOS TIMESTAMPS?")

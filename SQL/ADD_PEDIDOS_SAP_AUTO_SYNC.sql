@@ -1,0 +1,36 @@
+/*
+  Ejecutar en DataLakeSCCZ. Configuración global de la importación automática
+  de características de los pedidos activos de Omegas. Inicialmente desactivada.
+  La hora se interpreta en la zona horaria local del servidor de la aplicación.
+  También habilita el origen en el listado de pedidos importados. Los registros
+  previos quedan marcados ANTERIOR porque no se conoce su origen con certeza.
+*/
+IF OBJECT_ID(N'OB.pedidos_exportados', N'U') IS NULL
+    THROW 50001, 'No existe OB.pedidos_exportados.', 1;
+
+IF COL_LENGTH(N'OB.pedidos_exportados', N'origen_importacion') IS NULL
+BEGIN
+    ALTER TABLE OB.pedidos_exportados
+    ADD origen_importacion NVARCHAR(20) NOT NULL
+        CONSTRAINT DF_pedidos_exportados_origen_importacion
+        DEFAULT (N'ANTERIOR') WITH VALUES;
+END;
+
+IF OBJECT_ID(N'OB.PedidosSapSyncConfig', N'U') IS NULL
+BEGIN
+    CREATE TABLE OB.PedidosSapSyncConfig (
+        id TINYINT NOT NULL CONSTRAINT PK_PedidosSapSyncConfig PRIMARY KEY,
+        enabled BIT NOT NULL CONSTRAINT DF_PedidosSapSyncConfig_Enabled DEFAULT (0),
+        hora TIME(0) NOT NULL CONSTRAINT DF_PedidosSapSyncConfig_Hora DEFAULT ('02:00'),
+        updated_at DATETIME2(0) NOT NULL CONSTRAINT DF_PedidosSapSyncConfig_Updated DEFAULT (SYSUTCDATETIME()),
+        last_attempt_date DATE NULL,
+        last_attempt_at DATETIME2(0) NULL,
+        last_finished_at DATETIME2(0) NULL,
+        last_status NVARCHAR(20) NULL,
+        last_message NVARCHAR(1000) NULL,
+        CONSTRAINT CK_PedidosSapSyncConfig_SingleRow CHECK (id = 1)
+    );
+END;
+
+IF NOT EXISTS (SELECT 1 FROM OB.PedidosSapSyncConfig WHERE id = 1)
+    INSERT INTO OB.PedidosSapSyncConfig (id, enabled, hora) VALUES (1, 0, '02:00');

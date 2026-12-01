@@ -1,3 +1,6 @@
+from project_env import load_project_environment
+load_project_environment()
+
 import argparse
 import csv
 import json
@@ -17,8 +20,8 @@ DEFAULT_DRIVERS = [
     'SQL Server',
 ]
 DEFAULT_SERVERS = ['172.16.10.10', 'EMEBIDWH']
-DEFAULT_DB_USER = 'sccz'
-DEFAULT_DB_PASSWORD = 'S@vera,CZ,2024'
+DEFAULT_DB_USER = ''
+DEFAULT_DB_PASSWORD = ''
 
 
 def parse_args():

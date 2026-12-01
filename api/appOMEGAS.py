@@ -8,6 +8,8 @@ import time
 import logging
 from logging.handlers import RotatingFileHandler
 import hashlib
+import csv
+import unicodedata
 import pyodbc
 from flask import Flask, render_template, request, redirect, url_for, session, jsonify, send_from_directory
 from flask_jwt_extended  import (JWTManager, create_access_token, jwt_required, get_jwt_identity)
@@ -20,6 +22,7 @@ import threading
 import socket
 import json
 import requests
+import uuid
 from decimal import Decimal
 # Instalar con: pip install schedule
 import schedule
@@ -39,15 +42,6 @@ if sys.platform == 'win32':
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
 
 
-# Consulta SAP temporalmente desactivada.
-# Se conserva la caché local (endpoint /api/stock_sap_cached) para mostrar el
-# último resultado disponible. Para reactivar la integración, descomentar esta
-# configuración y el bloque requests.post de get_stock_sap_omegas().
-# SAP_STOCK_URL = 'http://EMESApprdapp:8000/sap/bc/z_ordenes_stock'
-# SAP_CLIENT    = '100'
-# SAP_USER      = 'EMESA.MM'
-# SAP_PASSWORD  = 'EMESA1234'
-
 # ----- CORREO (cargado desde OB.Notificaciones en DataLakeSCCZ al arrancar) -----
 SMTP_SERVIDOR         = None
 SMTP_PUERTO           = 587
@@ -57,20 +51,6 @@ SMTP_CONTRASENA       = None
 SMTP_CORREO_ORIGEN    = None
 SMTP_NOMBRE_REMITENTE = 'Sistema Omegas'
 CORREOS_ALERTAS       = []          # Cargado desde correos_alertas (separados por ;)
-
-# Clave Fernet para descifrar credenciales SMTP almacenadas en BD
-FERNET_KEY = b'xV8ospZBTJS8xfrWhlIrwoNJ0lKtGZkS4Ufr-01QOMY='
-
-# Configuración directa de usuario y contraseña de la base de datos
-DB_USER = 'Usrconsulta'
-DB_PASSWORD = 'Clave2025*'
-
-# Configuración directa de usuario y contraseña de la base de datos CZ
-DB_USERCZ = 'sccz'
-DB_PASSWORDCZ = 'S@vera,CZ,2024'
-
-SECRET_KEY = None
-SHUTDOWN_SECRET_KEY = None
 
 # Inicializar Flask (SOLO UNA VEZ)
 app = Flask(__name__, static_folder='.', static_url_path='')
@@ -89,10 +69,101 @@ else:
 if load_dotenv is not None:
     load_dotenv(os.path.join(APP_DIR, '.env'))
 
-DB_USER = os.getenv('OMEGAS_DB_USER', DB_USER)
-DB_PASSWORD = os.getenv('OMEGAS_DB_PASSWORD', DB_PASSWORD)
-DB_USERCZ = os.getenv('OMEGAS_DB_USER_CZ', DB_USERCZ)
-DB_PASSWORDCZ = os.getenv('OMEGAS_DB_PASSWORD_CZ', DB_PASSWORDCZ)
+# Todas las credenciales se leen del .env local o del entorno del proceso.
+DB_USER = os.getenv('OMEGAS_DB_USER', '').strip()
+DB_PASSWORD = os.getenv('OMEGAS_DB_PASSWORD', '')
+DB_USERCZ = os.getenv('OMEGAS_DB_USER_CZ', '').strip()
+DB_PASSWORDCZ = os.getenv('OMEGAS_DB_PASSWORD_CZ', '')
+FERNET_KEY = os.getenv('FERNET_KEY', '').encode('utf-8')
+SECRET_KEY = os.getenv('OMEGAS_SECRET_KEY') or None
+SHUTDOWN_SECRET_KEY = os.getenv('OMEGAS_SHUTDOWN_SECRET_KEY') or None
+if SECRET_KEY:
+    app.secret_key = SECRET_KEY
+
+def seleccionar_entorno_sap_pedidos(use_qua, profile_override):
+    """QUA es el valor seguro; PRD requiere marcar explícitamente el selector 0."""
+    if use_qua not in {'0', '1'}:
+        raise ValueError('SAP_ORDER_CHARS_USE_QUA debe ser 1 (QUA) o 0 (PRD).')
+    if profile_override not in {'', 'PRE', 'PRD', 'QUA'}:
+        raise ValueError('SAP_ORDER_CHARS_PROFILE debe estar vacío o ser PRE, PRD o QUA.')
+    if profile_override == 'PRD' and use_qua != '0':
+        raise ValueError('Para seleccionar PRD establece SAP_ORDER_CHARS_USE_QUA=0.')
+    if profile_override == 'QUA' and use_qua != '1':
+        raise ValueError('SAP_ORDER_CHARS_PROFILE=QUA requiere SAP_ORDER_CHARS_USE_QUA=1.')
+    return profile_override or ('QUA' if use_qua == '1' else 'PRD')
+
+
+# 1 = validación QUA (predeterminado); 0 = promoción explícita a PRD.
+# PRE sigue disponible como perfil explícito para pruebas locales.
+SAP_ORDER_CHARS_USE_QUA = os.getenv('SAP_ORDER_CHARS_USE_QUA', '1').strip()
+SAP_ORDER_CHARS_PROFILE_OVERRIDE = os.getenv('SAP_ORDER_CHARS_PROFILE', '').strip().upper()
+SAP_ORDER_CHARS_ENVIRONMENT = seleccionar_entorno_sap_pedidos(
+    SAP_ORDER_CHARS_USE_QUA, SAP_ORDER_CHARS_PROFILE_OVERRIDE
+)
+SAP_ORDER_CHARS_COMMON_USER = os.getenv('SAP_ORDER_CHARS_USER', '').strip()
+SAP_ORDER_CHARS_COMMON_PASSWORD = os.getenv('SAP_ORDER_CHARS_PASSWORD', '')
+SAP_ORDER_CHARS_PROFILES = {
+    'PRE': {
+        'url': os.getenv('SAP_ORDER_CHARS_PRE_URL', '').strip(),
+        'client': os.getenv('SAP_ORDER_CHARS_PRE_CLIENT', '').strip(),
+        'user': os.getenv('SAP_ORDER_CHARS_PRE_USER', '').strip() or SAP_ORDER_CHARS_COMMON_USER,
+        'password': os.getenv('SAP_ORDER_CHARS_PRE_PASSWORD', '') or SAP_ORDER_CHARS_COMMON_PASSWORD,
+    },
+    'PRD': {
+        'url': os.getenv('SAP_ORDER_CHARS_PRD_URL', '').strip(),
+        'client': os.getenv('SAP_ORDER_CHARS_PRD_CLIENT', '').strip(),
+        'user': os.getenv('SAP_ORDER_CHARS_PRD_USER', '').strip() or SAP_ORDER_CHARS_COMMON_USER,
+        'password': os.getenv('SAP_ORDER_CHARS_PRD_PASSWORD', '') or SAP_ORDER_CHARS_COMMON_PASSWORD,
+    },
+    'QUA': {
+        'url': os.getenv('SAP_ORDER_CHARS_QUA_URL', '').strip(),
+        'client': os.getenv('SAP_ORDER_CHARS_QUA_CLIENT', '').strip(),
+        'user': os.getenv('SAP_ORDER_CHARS_QUA_USER', '').strip() or SAP_ORDER_CHARS_COMMON_USER,
+        'password': os.getenv('SAP_ORDER_CHARS_QUA_PASSWORD', '') or SAP_ORDER_CHARS_COMMON_PASSWORD,
+    },
+}
+SAP_ORDER_CHARS_PROFILE = SAP_ORDER_CHARS_PROFILES.get(SAP_ORDER_CHARS_ENVIRONMENT, {})
+SAP_ORDER_CHARS_URL = SAP_ORDER_CHARS_PROFILE.get('url', '')
+SAP_ORDER_CHARS_CLIENT = SAP_ORDER_CHARS_PROFILE.get('client', '')
+SAP_ORDER_CHARS_USER = SAP_ORDER_CHARS_PROFILE.get('user', '')
+SAP_ORDER_CHARS_PASSWORD = SAP_ORDER_CHARS_PROFILE.get('password', '')
+# Cada POST a SAP lleva como máximo 100 pedidos. El guardado SQL se hace al
+# terminar todas las consultas, en una única transacción para evitar parciales.
+SAP_ORDER_CHARS_BATCH_SIZE = 100
+SAP_ORDER_CHARS_JOBS = {}
+SAP_ORDER_CHARS_JOBS_LOCK = threading.Lock()
+SAP_ORDER_CHARS_EXECUTION_LOCK = threading.Lock()
+SAP_ORDER_CHARS_TIMEOUT_SECONDS = 60
+SAP_ORDER_CHARS_AUTO_POLL_SECONDS = 30
+# Modo temporal de prueba local: consulta solo 20 pedidos y nunca escribe en SQL.
+# Desactivar estas constantes cuando el servicio SAP se valide para la sincronización completa.
+SAP_ORDER_CHARS_TEST_MODE = False
+SAP_ORDER_CHARS_TEST_ORDER_LIMIT = 20
+SAP_ORDER_CHARS_TEST_DRY_RUN = True
+
+ORDER_CHARACTERISTIC_NAMES = (
+    'GRP_HSK_TYPE',
+    'GRP_OMEGA_BRACKET_TYPE_TSD',
+    'GRP_OMEGA_BRACKET_TYPE_HEAD',
+    'GRP_OMEGA_BRACKET_TYPE_TRAV',
+    'GRP_OMEGA_BRACKET_QTY_PIT',
+    'GRP_TIE_BRACKET_OPT',
+    'GRP_TIE_BRACKET_QTY',
+    'GRP_TIE_BRACKET_TYPE',
+    'GRP_OMEGA_BRACKET_TYPE_PIT',
+)
+
+
+def normalizar_caracteristica_importable(characteristic_name, characteristic_value):
+    """Aplica los mismos criterios de relevancia que la importación Excel/CSV."""
+    char_name = str(characteristic_name or '').strip().upper()
+    char_value = str(characteristic_value or '').strip()
+    if not char_value:
+        return False
+    if char_name == 'GRP_TIE_BRACKET_OPT':
+        return char_value.upper() in ('Y', 'N')
+    return char_name in ORDER_CHARACTERISTIC_NAMES
+
 APP_PORT = int(os.getenv('OMEGAS_PORT', '5014'))
 DEV_MODE = os.getenv('OMEGAS_DEV_MODE', 'false').strip().lower() == 'true'
 
@@ -5642,8 +5713,771 @@ def get_faltantes_batch():
 
 
 # ====================================================================================
-# ENDPOINT DE IMPORTACIÓN DE PEDIDOS DESDE ARCHIVOS
+# SINCRONIZACIÓN SAP Y ENDPOINT LEGACY DE IMPORTACIÓN DE PEDIDOS
 # ====================================================================================
+def _normalizar_documento_venta_excel(valor):
+    if valor is None or isinstance(valor, bool):
+        return ''
+    if isinstance(valor, int):
+        return str(valor)
+    if isinstance(valor, float) and valor.is_integer():
+        return str(int(valor))
+    if isinstance(valor, Decimal) and valor == valor.to_integral_value():
+        return str(int(valor))
+    texto = str(valor).strip()
+    if texto.endswith('.0') and texto[:-2].isdigit():
+        texto = texto[:-2]
+    return texto
+
+
+def _normalizar_encabezado_documento_venta(valor):
+    texto = unicodedata.normalize('NFKD', str(valor or ''))
+    return ''.join(caracter.lower() for caracter in texto if caracter.isalnum())
+
+
+def _leer_documentos_venta_archivo(archivo):
+    nombre = (archivo.filename or '').lower()
+    contenido = archivo.read()
+    if not contenido:
+        raise ValueError('El archivo está vacío.')
+
+    if nombre.endswith('.xlsx'):
+        from openpyxl import load_workbook
+
+        workbook = load_workbook(io.BytesIO(contenido), read_only=True, data_only=True)
+        try:
+            filas = list(workbook.active.iter_rows(values_only=True))
+        finally:
+            workbook.close()
+    elif nombre.endswith('.csv'):
+        texto = None
+        for codificacion in ('utf-8-sig', 'utf-8', 'latin-1'):
+            try:
+                texto = contenido.decode(codificacion)
+                break
+            except UnicodeDecodeError:
+                continue
+        if texto is None:
+            raise ValueError('No se pudo leer la codificación del CSV.')
+        try:
+            dialecto = csv.Sniffer().sniff(texto[:2048], delimiters=',;\t|')
+        except csv.Error:
+            dialecto = csv.excel
+        filas = list(csv.reader(io.StringIO(texto), dialecto))
+    else:
+        raise ValueError('Formato no admitido. Usa Excel .xlsx o CSV.')
+
+    if not filas:
+        raise ValueError('El archivo no contiene filas.')
+
+    encabezados_documento = {
+        'salesdocument', 'salesdocuments', 'salesorder', 'ordernumber',
+        'docvtas', 'documentoventa', 'documentodeventa', 'numeropedido',
+        'numerodepedido', 'pedido', 'pedidos', 'vbeln', 'ordenventa',
+        'listadepedidos',
+    }
+    fila_encabezados = None
+    columna_documento = 0
+    for indice, fila in enumerate(filas[:10]):
+        for indice_columna, valor in enumerate(fila or ()):
+            if _normalizar_encabezado_documento_venta(valor) in encabezados_documento:
+                fila_encabezados = indice
+                columna_documento = indice_columna
+                break
+        if fila_encabezados is not None:
+            break
+
+    filas_datos = filas[fila_encabezados + 1:] if fila_encabezados is not None else filas
+    documentos = []
+    vistos = set()
+    for fila in filas_datos:
+        if not fila or columna_documento >= len(fila):
+            continue
+        documento = _normalizar_documento_venta_excel(fila[columna_documento])
+        if not documento:
+            continue
+        normalizado = documento.lstrip('0') or '0'
+        if normalizado not in vistos:
+            vistos.add(normalizado)
+            documentos.append(documento)
+
+    if not documentos:
+        raise ValueError(
+            'No se encontraron pedidos. Usa una columna llamada Doc.vtas, Sales document, '
+            'Pedido, NumeroPedido o VBELN, o coloca los pedidos en la primera columna.'
+        )
+    return documentos
+
+
+def _pedidos_exportados_tiene_origen(cursor):
+    """Comprueba si ya se aplicó la migración de origen sin modificar el esquema."""
+    cursor.execute(
+        "SELECT CASE WHEN COL_LENGTH(N'OB.pedidos_exportados', N'origen_importacion') "
+        "IS NULL THEN 0 ELSE 1 END"
+    )
+    row = cursor.fetchone()
+    return bool(row and row[0])
+
+
+def _cargar_pedidos_activos_para_sap():
+    """La cabecera de Omegas determina qué pedidos se consultan en SAP."""
+    with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
+        cursor = conn.cursor()
+        test_limit_sql = (
+            f'TOP ({SAP_ORDER_CHARS_TEST_ORDER_LIMIT}) ' if SAP_ORDER_CHARS_TEST_MODE else ''
+        )
+        cursor.execute(f"""
+            SELECT DISTINCT {test_limit_sql}LTRIM(RTRIM(NumeroPedido)) AS NumeroPedido
+            FROM OB.PedidosCabecera
+            WHERE NumeroPedido IS NOT NULL AND LTRIM(RTRIM(NumeroPedido)) <> ''
+            ORDER BY LTRIM(RTRIM(NumeroPedido))
+        """)
+        return [str(row.NumeroPedido).strip() for row in cursor.fetchall()]
+
+
+@app.route('/api/pedidos-sap/configuracion-automatica', methods=['GET', 'POST'])
+@cross_origin()
+def configuracion_automatica_pedidos_sap():
+    """Configuración compartida de la sincronización diaria de características."""
+    if request.method == 'POST':
+        data = request.get_json(silent=True) or {}
+        enabled = data.get('enabled')
+        hora = data.get('time')
+        usuario = str(data.get('user') or '').strip()
+        password = data.get('password')
+        if not isinstance(enabled, bool) or not isinstance(hora, str):
+            return jsonify({'success': False, 'mensaje': 'Indica activación y hora HH:MM.'}), 400
+        if not usuario or not isinstance(password, str) or not password:
+            return jsonify({'success': False, 'mensaje': 'Confirma tu contraseña para guardar la programación.'}), 400
+        try:
+            datetime.strptime(hora, '%H:%M')
+            if len(hora) != 5:
+                raise ValueError()
+        except ValueError:
+            return jsonify({'success': False, 'mensaje': 'La hora debe tener formato HH:MM.'}), 400
+    try:
+        with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
+            cursor = conn.cursor()
+            if request.method == 'POST':
+                user_row = buscar_usuario_cz(
+                    cursor, 'Id_Usuario, Num_Operario, Nombre, Contrasena, Nivel_Permisos, Roles', usuario
+                )
+                if not user_row or not verificar_password_usuario(user_row[3], password) or int(user_row[4] or 0) < 5:
+                    return jsonify({'success': False, 'mensaje': 'Credenciales o permisos insuficientes.'}), 403
+                cursor.execute("""
+                    UPDATE OB.PedidosSapSyncConfig
+                    SET enabled = ?, hora = ?, updated_at = SYSUTCDATETIME()
+                    WHERE id = 1
+                """, (int(enabled), hora))
+                if cursor.rowcount != 1:
+                    return jsonify({'success': False, 'mensaje': 'Falta la fila de configuración en SQL.'}), 503
+            cursor.execute("""
+                SELECT enabled, CONVERT(VARCHAR(5), hora, 108),
+                       last_attempt_at, last_status, last_message
+                FROM OB.PedidosSapSyncConfig WHERE id = 1
+            """)
+            row = cursor.fetchone()
+        if row is None:
+            return jsonify({'success': False, 'mensaje': 'Falta ejecutar SQL/ADD_PEDIDOS_SAP_AUTO_SYNC.sql.'}), 503
+        return jsonify({
+            'success': True, 'enabled': bool(row[0]), 'time': row[1],
+            'last_attempt_at': row[2].isoformat() + 'Z' if row[2] else None,
+            'last_status': row[3], 'last_message': row[4],
+        }), 200
+    except Exception:
+        logging.exception('[SYNC-PEDIDOS-SAP] Error leyendo o guardando configuración automática.')
+        return jsonify({'success': False, 'mensaje': 'No se pudo acceder a la configuración. Comprueba la migración SQL.'}), 503
+
+
+def auto_sync_pedidos_sap_loop():
+    """Reclama una ejecución por día en SQL para evitar duplicados al reiniciar."""
+    while True:
+        try:
+            ahora = datetime.now()  # Hora local del servidor de Omegas.
+            with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
+                cursor = conn.cursor()
+                cursor.execute("""
+                    UPDATE OB.PedidosSapSyncConfig
+                    SET last_attempt_date = ?, last_attempt_at = SYSUTCDATETIME(),
+                        last_status = N'RUNNING', last_message = NULL
+                    WHERE id = 1 AND enabled = 1 AND hora <= ?
+                      AND (last_attempt_date IS NULL OR last_attempt_date < ?)
+                """, (ahora.date(), ahora.strftime('%H:%M'), ahora.date()))
+                claimed = cursor.rowcount == 1
+            if claimed:
+                try:
+                    with app.app_context():
+                        documentos = _cargar_pedidos_activos_para_sap()
+                        if documentos:
+                            response, status = _ejecutar_sincronizacion_pedidos_sap(documentos, 'automática')
+                            result = response.get_json() or {}
+                            ok = status < 400 and bool(result.get('success'))
+                            message = result.get('mensaje') or 'Sin resultado de SAP.'
+                        else:
+                            ok, message = True, 'No hay pedidos activos para consultar en SAP.'
+                except Exception:
+                    logging.exception('[SYNC-PEDIDOS-SAP] Falló la ejecución automática.')
+                    ok, message = False, 'Error leyendo pedidos o ejecutando la sincronización.'
+                try:
+                    with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
+                        conn.cursor().execute("""
+                            UPDATE OB.PedidosSapSyncConfig
+                            SET last_status = ?, last_message = ?, last_finished_at = SYSUTCDATETIME()
+                            WHERE id = 1 AND last_attempt_date = ?
+                        """, ('SUCCESS' if ok else 'ERROR', str(message)[:1000], ahora.date()))
+                except Exception:
+                    logging.exception('[SYNC-PEDIDOS-SAP] No se pudo guardar el resultado automático.')
+        except Exception:
+            logging.exception('[SYNC-PEDIDOS-SAP] No se pudo consultar la programación automática.')
+            time.sleep(300)  # Evita llenar el log si falta la tabla o la base de datos.
+            continue
+        time.sleep(SAP_ORDER_CHARS_AUTO_POLL_SECONDS)
+
+
+def _limpiar_jobs_sincronizacion_pedidos_sap():
+    cutoff = time.time() - (3 * 60 * 60)
+    with SAP_ORDER_CHARS_JOBS_LOCK:
+        expired = [
+            job_id for job_id, job in SAP_ORDER_CHARS_JOBS.items()
+            if job.get('updated_at', 0) < cutoff
+        ]
+        for job_id in expired:
+            SAP_ORDER_CHARS_JOBS.pop(job_id, None)
+
+
+def _actualizar_job_sincronizacion_pedidos_sap(job_id, **updates):
+    with SAP_ORDER_CHARS_JOBS_LOCK:
+        job = SAP_ORDER_CHARS_JOBS.get(job_id)
+        if job is not None:
+            job.update(updates)
+            job['updated_at'] = time.time()
+
+
+def _iniciar_job_sincronizacion_pedidos_sap(documentos, origen, documentos_loader=None, preview_only=False):
+    _limpiar_jobs_sincronizacion_pedidos_sap()
+    job_id = uuid.uuid4().hex
+    started_at = time.time()
+    job = {
+        'status': 'running',
+        'progress': 2,
+        'stage': 'Preparando la consulta…',
+        'started_at': started_at,
+        'updated_at': started_at,
+        'result': None,
+    }
+    with SAP_ORDER_CHARS_JOBS_LOCK:
+        SAP_ORDER_CHARS_JOBS[job_id] = job
+
+    def run_job():
+        with app.app_context():
+            try:
+                if documentos_loader is not None:
+                    _actualizar_job_sincronizacion_pedidos_sap(
+                        job_id,
+                        progress=3,
+                        stage='Leyendo los pedidos detectados por Omegas…',
+                    )
+                    documentos_job = documentos_loader()
+                else:
+                    documentos_job = documentos or []
+
+                if not documentos_job:
+                    resultado_vacio = {
+                        'success': True,
+                        'mensaje': f'Omegas no tiene pedidos activos para consultar en SAP.' if origen == 'Omegas'
+                                   else f'No hay pedidos que consultar desde {origen}.',
+                        'pedidos_consultados': 0,
+                        'pedidos_procesados': 0,
+                        'registros_guardados': 0,
+                    }
+                    _actualizar_job_sincronizacion_pedidos_sap(
+                        job_id,
+                        status='complete',
+                        progress=100,
+                        stage='No hay pedidos para sincronizar',
+                        result=resultado_vacio,
+                        finished_at=time.time(),
+                    )
+                    return
+
+                result, status_code = _ejecutar_sincronizacion_pedidos_sap(
+                    documentos_job,
+                    origen,
+                    progress_callback=lambda progress, stage: _actualizar_job_sincronizacion_pedidos_sap(
+                        job_id, progress=progress, stage=stage
+                    ),
+                    preview_only=preview_only,
+                )
+                payload = result.get_json() if hasattr(result, 'get_json') else {}
+                if preview_only and payload.get('success'):
+                    payload['preview_job_id'] = job_id
+                success = bool(payload.get('success')) and status_code < 400
+                _actualizar_job_sincronizacion_pedidos_sap(
+                    job_id,
+                    status='complete' if success else 'error',
+                    progress=100 if success else job.get('progress', 2),
+                    stage=('Primer lote listo para revisar' if preview_only else 'Sincronización completada')
+                    if success else 'No se pudo completar la sincronización',
+                    result=payload,
+                    finished_at=time.time(),
+                )
+            except Exception as exc:
+                logging.exception('[SYNC-PEDIDOS-SAP] Error ejecutando trabajo de sincronización.')
+                _actualizar_job_sincronizacion_pedidos_sap(
+                    job_id,
+                    status='error',
+                    stage='No se pudieron cargar los pedidos o completar la sincronización',
+                    result={
+                        'success': False,
+                        'mensaje': f'No se pudo preparar la sincronización de {origen}: {exc}',
+                    },
+                    finished_at=time.time(),
+                )
+
+    worker = threading.Thread(
+        target=run_job,
+        daemon=True,
+        name=f'SapOrdersSync-{job_id[:8]}',
+    )
+    worker.start()
+    return jsonify({'success': True, 'job_id': job_id}), 202
+
+
+def _guardar_caracteristicas_sap(processed_local_orders, all_rows, progress_callback=None):
+    """Sustituye únicamente los pedidos confirmados por SAP en una transacción corta."""
+    if SAP_ORDER_CHARS_ENVIRONMENT != 'PRD':
+        raise RuntimeError('La escritura de características SAP requiere el perfil PRD.')
+    with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
+        cursor = conn.cursor()
+        conn.autocommit = False
+        try:
+            tiene_origen_importacion = _pedidos_exportados_tiene_origen(cursor)
+            for index, pedido in enumerate(processed_local_orders, start=1):
+                cursor.execute(
+                    'DELETE FROM OB.pedidos_exportados '
+                    'WHERE LTRIM(RTRIM(sales_document)) = ?',
+                    (pedido,)
+                )
+                if progress_callback and (index == len(processed_local_orders) or index % 25 == 0):
+                    progress_callback(
+                        82 + int((index / len(processed_local_orders)) * 14),
+                        f'Guardando pedidos: {index} de {len(processed_local_orders)}…',
+                    )
+            if all_rows:
+                if tiene_origen_importacion:
+                    cursor.executemany("""
+                        INSERT INTO OB.pedidos_exportados (
+                            sales_document, material, characteristic_name,
+                            characteristic_value, origen_importacion
+                        ) VALUES (?, ?, ?, ?, ?)
+                    """, [fila + ('SAP',) for fila in all_rows])
+                else:
+                    cursor.executemany("""
+                        INSERT INTO OB.pedidos_exportados (
+                            sales_document, material, characteristic_name, characteristic_value
+                        ) VALUES (?, ?, ?, ?)
+                    """, all_rows)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    clear_endpoint_response_cache()
+
+
+def _ejecutar_sincronizacion_pedidos_sap(documentos, origen, progress_callback=None, preview_only=False):
+    # Serializa las consultas y escrituras iniciadas por la pantalla y el programador.
+    with SAP_ORDER_CHARS_EXECUTION_LOCK:
+        return _ejecutar_sincronizacion_pedidos_sap_sin_bloqueo(
+            documentos, origen, progress_callback, preview_only
+        )
+
+
+def _ejecutar_sincronizacion_pedidos_sap_sin_bloqueo(documentos, origen, progress_callback=None, preview_only=False):
+    def report_progress(progress, stage):
+        if progress_callback:
+            progress_callback(progress, stage)
+
+    log_prefix = '[SYNC-PEDIDOS-SAP]'
+    if not SAP_ORDER_CHARS_URL:
+        return jsonify({
+            'success': False,
+            'mensaje': (
+                f'Falta configurar SAP_ORDER_CHARS_{SAP_ORDER_CHARS_ENVIRONMENT}_URL en .env.'
+            )
+        }), 503
+    if not SAP_ORDER_CHARS_USER or not SAP_ORDER_CHARS_PASSWORD:
+        return jsonify({
+            'success': False,
+            'mensaje': 'Faltan las credenciales del servicio SAP en la configuración del servidor.'
+        }), 503
+    if not SAP_ORDER_CHARS_CLIENT:
+        return jsonify({
+            'success': False,
+            'mensaje': f'Falta configurar SAP_ORDER_CHARS_{SAP_ORDER_CHARS_ENVIRONMENT}_CLIENT antes de consultar SAP.'
+        }), 503
+
+    order_by_normalized = {}
+    for documento in documentos:
+        pedido = _normalizar_documento_venta_excel(documento)
+        if pedido:
+            order_by_normalized.setdefault(pedido.lstrip('0') or '0', pedido)
+    requested_orders = list(order_by_normalized.values())
+    if not requested_orders:
+        return jsonify({'success': False, 'mensaje': 'No se recibieron números de pedido válidos.'}), 400
+
+    try:
+        report_progress(5, 'Preparando pedidos para consultar en SAP…')
+        auth = requests.auth.HTTPBasicAuth(SAP_ORDER_CHARS_USER, SAP_ORDER_CHARS_PASSWORD)
+        query_params = {'sap-client': SAP_ORDER_CHARS_CLIENT} if SAP_ORDER_CHARS_CLIENT else None
+        all_rows = []
+        processed_orders = set()
+        total_batches = (len(requested_orders) + SAP_ORDER_CHARS_BATCH_SIZE - 1) // SAP_ORDER_CHARS_BATCH_SIZE
+
+        # Acumular y validar todas las respuestas antes de empezar la transacción SQL.
+        for start in range(0, len(requested_orders), SAP_ORDER_CHARS_BATCH_SIZE):
+            order_batch = requested_orders[start:start + SAP_ORDER_CHARS_BATCH_SIZE]
+            batch_number = start // SAP_ORDER_CHARS_BATCH_SIZE + 1
+            batch_started_at = time.monotonic()
+            logging.info(
+                '%s Origen %s: lote %s/%s a SAP (%s pedidos).',
+                log_prefix, origen, batch_number, total_batches, len(order_batch)
+            )
+            report_progress(
+                5 + int(((batch_number - 1) / total_batches) * 75),
+                f'Consultando SAP: lote {batch_number} de {total_batches}…',
+            )
+            response = requests.post(
+                SAP_ORDER_CHARS_URL,
+                params=query_params,
+                json={'sales_documents': order_batch},
+                auth=auth,
+                headers={'Accept': 'application/json'},
+                timeout=SAP_ORDER_CHARS_TIMEOUT_SECONDS,
+            )
+            response.raise_for_status()
+            logging.info(
+                '%s SAP respondió al lote %s/%s en %.2f s (HTTP %s).',
+                log_prefix, batch_number, total_batches,
+                time.monotonic() - batch_started_at, response.status_code
+            )
+            try:
+                sap_result = response.json()
+            except ValueError as exc:
+                raise ValueError('SAP devolvió una respuesta que no es JSON válido.') from exc
+
+            success_value = sap_result.get('success') if isinstance(sap_result, dict) else None
+            if success_value not in (True, 'X', 'x', 'true', 'TRUE', '1'):
+                message = sap_result.get('message') if isinstance(sap_result, dict) else None
+                raise ValueError(message or 'SAP no confirmó la consulta de características.')
+            batch_processed = sap_result.get('processed_sales_documents')
+            batch_rows = sap_result.get('rows')
+            if not isinstance(batch_processed, list) or not isinstance(batch_rows, list):
+                raise ValueError('SAP debe devolver processed_sales_documents y rows como listas.')
+
+            batch_normalized = {pedido.lstrip('0') or '0' for pedido in order_batch}
+            batch_processed_normalized = set()
+            for valor in batch_processed:
+                normalizado = str(valor or '').strip().lstrip('0') or '0'
+                if normalizado not in batch_normalized:
+                    raise ValueError('SAP indicó como procesado un pedido que no se había solicitado.')
+                processed_orders.add(normalizado)
+                batch_processed_normalized.add(normalizado)
+
+            for fila in batch_rows:
+                if not isinstance(fila, dict):
+                    raise ValueError('SAP devolvió una fila de características con formato inválido.')
+                documento = str(fila.get('sales_document') or '').strip()
+                material = str(fila.get('material') or '').strip()
+                nombre = str(fila.get('characteristic_name') or '').strip()
+                valor = str(fila.get('characteristic_value') or '').strip()
+                normalizado = documento.lstrip('0') or '0'
+                if normalizado not in batch_normalized:
+                    raise ValueError('SAP devolvió características de un pedido no solicitado.')
+                if normalizado not in batch_processed_normalized:
+                    raise ValueError('SAP devolvió un pedido que no marcó como procesado.')
+                if not material or not nombre:
+                    raise ValueError('SAP devolvió una característica sin material o nombre.')
+                if normalizar_caracteristica_importable(nombre, valor):
+                    all_rows.append((
+                        order_by_normalized.get(normalizado, documento),
+                        material, nombre, valor,
+                    ))
+            report_progress(
+                5 + int((batch_number / total_batches) * 75),
+                f'SAP consultado: {batch_number} de {total_batches} lotes.',
+            )
+
+        processed_local_orders = [
+            order_by_normalized[normalizado]
+            for normalizado in sorted(processed_orders)
+        ]
+        if preview_only:
+            counts = {}
+            for pedido, material, nombre, valor in all_rows:
+                counts[pedido] = counts.get(pedido, 0) + 1
+            return jsonify({
+                'success': True,
+                'preview': True,
+                'mensaje': f'Primer lote consultado: {len(requested_orders)} pedidos, sin cambios en SQL.',
+                'pedidos_consultados': len(requested_orders),
+                'pedidos_procesados': len(processed_local_orders),
+                'registros_preparados': len(all_rows),
+                'orders': [
+                    {
+                        'sales_document': pedido,
+                        'processed': (pedido.lstrip('0') or '0') in processed_orders,
+                        'characteristics': counts.get(pedido, 0),
+                    }
+                    for pedido in requested_orders
+                ],
+                'rows': [
+                    {'sales_document': pedido, 'material': material,
+                     'characteristic_name': nombre, 'characteristic_value': valor}
+                    for pedido, material, nombre, valor in all_rows
+                ],
+            }), 200
+        if not processed_local_orders:
+            return jsonify({
+                'success': True,
+                'mensaje': f'SAP no encontró pedidos válidos de {origen}; no se modificó la tabla.',
+                'pedidos_consultados': len(requested_orders),
+                'pedidos_procesados': 0,
+                'registros_guardados': 0,
+            }), 200
+
+        if SAP_ORDER_CHARS_ENVIRONMENT != 'PRD' or (SAP_ORDER_CHARS_TEST_MODE and SAP_ORDER_CHARS_TEST_DRY_RUN):
+            report_progress(95, 'Finalizando la comprobación sin guardar en base de datos…')
+            logging.info(
+                '%s Prueba completada sin escritura SQL: %s pedidos procesados, '
+                '%s características válidas preparadas.',
+                log_prefix, len(processed_local_orders), len(all_rows)
+            )
+            return jsonify({
+                'success': True,
+                'modo_prueba': True,
+                'escritura_sql': False,
+                'mensaje': (
+                    f'Prueba SAP completada sin guardar en base de datos: '
+                    f'{len(all_rows)} características preparadas para '
+                    f'{len(processed_local_orders)} de {len(requested_orders)} pedidos.'
+                ),
+                'pedidos_consultados': len(requested_orders),
+                'pedidos_procesados': len(processed_local_orders),
+                'registros_preparados': len(all_rows),
+            }), 200
+
+        report_progress(82, 'Guardando las características recibidas…')
+        _guardar_caracteristicas_sap(processed_local_orders, all_rows, report_progress)
+
+        report_progress(98, 'Actualizando la vista de pedidos…')
+        logging.info(
+            '%s Sincronización completada (%s): %s pedidos procesados, %s filas guardadas.',
+            log_prefix, origen, len(processed_local_orders), len(all_rows)
+        )
+        return jsonify({
+            'success': True,
+            'mensaje': (
+                f'Sincronización completada: {len(all_rows)} características guardadas '
+                f'para {len(processed_local_orders)} de {len(requested_orders)} pedidos de {origen}.'
+            ),
+            'pedidos_consultados': len(requested_orders),
+            'pedidos_procesados': len(processed_local_orders),
+            'registros_guardados': len(all_rows),
+        }), 200
+    except requests.exceptions.Timeout:
+        logging.exception('%s Timeout consultando SAP (%s).', log_prefix, origen)
+        return jsonify({'success': False, 'mensaje': 'SAP no respondió dentro del tiempo esperado.'}), 504
+    except requests.exceptions.RequestException as exc:
+        logging.exception('%s Error HTTP consultando SAP (%s).', log_prefix, origen)
+        return jsonify({'success': False, 'mensaje': f'No se pudo consultar SAP: {exc}'}), 502
+    except ValueError as exc:
+        logging.warning('%s Respuesta SAP inválida (%s): %s', log_prefix, origen, exc)
+        return jsonify({'success': False, 'mensaje': str(exc)}), 502
+    except Exception as exc:
+        logging.exception('%s Error inesperado (%s).', log_prefix, origen)
+        return jsonify({'success': False, 'mensaje': f'Error al sincronizar pedidos con SAP: {exc}'}), 500
+
+
+@app.route('/api/sincronizar-pedidos-sap', methods=['POST'])
+@cross_origin()
+def sincronizar_pedidos_sap():
+    """Sincroniza las características SAP para los pedidos detectados por Omegas."""
+    try:
+        with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
+            cursor = conn.cursor()
+            test_limit_sql = (
+                f'TOP ({SAP_ORDER_CHARS_TEST_ORDER_LIMIT}) '
+                if SAP_ORDER_CHARS_TEST_MODE
+                else ''
+            )
+            cursor.execute(f"""
+                SELECT DISTINCT {test_limit_sql}LTRIM(RTRIM(NumeroPedido)) AS NumeroPedido
+                FROM OB.PedidosCabecera
+                WHERE NumeroPedido IS NOT NULL
+                  AND LTRIM(RTRIM(NumeroPedido)) <> ''
+                ORDER BY LTRIM(RTRIM(NumeroPedido))
+            """)
+            documentos = [str(fila.NumeroPedido).strip() for fila in cursor.fetchall()]
+        if not documentos:
+            return jsonify({
+                'success': True,
+                'mensaje': 'Omegas no tiene pedidos activos para consultar en SAP.',
+                'pedidos_consultados': 0,
+                'registros_guardados': 0,
+            }), 200
+        return _ejecutar_sincronizacion_pedidos_sap(documentos, 'Omegas')
+    except Exception as exc:
+        logging.exception('[SYNC-PEDIDOS-SAP] Error leyendo pedidos detectados por Omegas.')
+        return jsonify({'success': False, 'mensaje': f'Error leyendo pedidos de Omegas: {exc}'}), 500
+
+
+@app.route('/api/sincronizar-pedidos-sap/iniciar', methods=['POST'])
+@cross_origin()
+def iniciar_sincronizacion_pedidos_sap():
+    """Inicia una sincronización asíncrona de los pedidos detectados por Omegas."""
+    def cargar_pedidos_detectados():
+        started_at = time.monotonic()
+        logging.info('[SYNC-PEDIDOS-SAP] Cargando pedidos detectados por Omegas.')
+        documentos = _cargar_pedidos_activos_para_sap()
+        logging.info(
+            '[SYNC-PEDIDOS-SAP] Pedidos detectados: %s (lectura %.2f s).',
+            len(documentos), time.monotonic() - started_at
+        )
+        return documentos
+
+    return _iniciar_job_sincronizacion_pedidos_sap(
+        None,
+        'Omegas',
+        documentos_loader=cargar_pedidos_detectados,
+    )
+
+
+@app.route('/api/sincronizar-pedidos-sap/primer-lote/iniciar', methods=['POST'])
+@cross_origin()
+def preparar_primer_lote_pedidos_sap():
+    """Consulta solo el primer lote detectado; no escribe en la base de datos."""
+    def cargar_primer_lote():
+        limite = min(SAP_ORDER_CHARS_BATCH_SIZE, SAP_ORDER_CHARS_TEST_ORDER_LIMIT) \
+            if SAP_ORDER_CHARS_TEST_MODE else SAP_ORDER_CHARS_BATCH_SIZE
+        logging.info('[SYNC-PEDIDOS-SAP] Leyendo primer lote de hasta %s pedidos.', limite)
+        with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
+            cursor = conn.cursor()
+            cursor.execute(f"""
+                SELECT DISTINCT TOP ({limite})
+                    LTRIM(RTRIM(NumeroPedido)) AS NumeroPedido
+                FROM OB.PedidosCabecera
+                WHERE NumeroPedido IS NOT NULL
+                  AND LTRIM(RTRIM(NumeroPedido)) <> ''
+                ORDER BY LTRIM(RTRIM(NumeroPedido))
+            """)
+            return [str(fila.NumeroPedido).strip() for fila in cursor.fetchall()]
+
+    return _iniciar_job_sincronizacion_pedidos_sap(
+        None, 'Omegas', documentos_loader=cargar_primer_lote, preview_only=True
+    )
+
+
+@app.route('/api/sincronizar-pedidos-sap/primer-lote/<job_id>/importar', methods=['POST'])
+@cross_origin()
+def importar_primer_lote_pedidos_sap(job_id):
+    """Confirma exactamente el lote ya consultado y retenido en este proceso."""
+    _limpiar_jobs_sincronizacion_pedidos_sap()
+    with SAP_ORDER_CHARS_JOBS_LOCK:
+        job = SAP_ORDER_CHARS_JOBS.get(job_id)
+        if not job or job.get('status') != 'complete' or not (job.get('result') or {}).get('preview'):
+            return jsonify({'success': False, 'mensaje': 'La vista previa ya no está disponible para importar.'}), 409
+        preview = job['result']
+        if not preview.get('pedidos_procesados'):
+            return jsonify({'success': False, 'mensaje': 'SAP no confirmó ningún pedido del lote.'}), 400
+        if SAP_ORDER_CHARS_ENVIRONMENT != 'PRD' or (SAP_ORDER_CHARS_TEST_MODE and SAP_ORDER_CHARS_TEST_DRY_RUN):
+            return jsonify({'success': False, 'mensaje': 'El perfil de prueba impide escribir en SQL.'}), 409
+        job['status'] = 'importing'
+        job['updated_at'] = time.time()
+
+    pedidos = [order['sales_document'] for order in preview['orders'] if order['processed']]
+    filas = [
+        (row['sales_document'], row['material'], row['characteristic_name'], row['characteristic_value'])
+        for row in preview['rows']
+    ]
+    try:
+        _guardar_caracteristicas_sap(pedidos, filas)
+    except Exception:
+        logging.exception('[SYNC-PEDIDOS-SAP] Error importando el primer lote %s.', job_id)
+        _actualizar_job_sincronizacion_pedidos_sap(job_id, status='complete')
+        return jsonify({'success': False, 'mensaje': 'No se pudo importar el lote. Se revirtieron sus cambios.'}), 500
+
+    _actualizar_job_sincronizacion_pedidos_sap(
+        job_id, status='imported', finished_at=time.time(),
+        result={
+            'success': True,
+            'mensaje': f'Se importaron {len(filas)} características de {len(pedidos)} pedidos del primer lote.',
+            'pedidos_procesados': len(pedidos),
+            'registros_guardados': len(filas),
+        },
+    )
+    logging.info('[SYNC-PEDIDOS-SAP] Primer lote importado: %s pedidos y %s características.', len(pedidos), len(filas))
+    return jsonify({
+        'success': True,
+        'mensaje': f'Se importaron {len(filas)} características de {len(pedidos)} pedidos del primer lote.',
+        'pedidos_procesados': len(pedidos),
+        'registros_guardados': len(filas),
+    }), 200
+
+
+@app.route('/api/sincronizar-pedidos-sap-archivo', methods=['POST'])
+@cross_origin()
+def sincronizar_pedidos_sap_archivo():
+    """Lee una lista de pedidos XLSX/CSV y consulta solo esos documentos en SAP."""
+    archivo = request.files.get('archivo')
+    if archivo is None:
+        return jsonify({'success': False, 'mensaje': 'Adjunta un archivo Excel (.xlsx) o CSV.'}), 400
+    try:
+        documentos = _leer_documentos_venta_archivo(archivo)
+    except ValueError as exc:
+        return jsonify({'success': False, 'mensaje': str(exc)}), 400
+    except Exception as exc:
+        logging.exception('[SYNC-PEDIDOS-SAP] No se pudo leer el archivo de pedidos.')
+        return jsonify({'success': False, 'mensaje': f'No se pudo leer el archivo: {exc}'}), 400
+    return _ejecutar_sincronizacion_pedidos_sap(documentos, 'la lista del Excel')
+
+
+@app.route('/api/sincronizar-pedidos-sap-archivo/iniciar', methods=['POST'])
+@cross_origin()
+def iniciar_sincronizacion_pedidos_sap_archivo():
+    """Lee el archivo recibido e inicia una sincronización asíncrona."""
+    archivo = request.files.get('archivo')
+    if archivo is None:
+        return jsonify({'success': False, 'mensaje': 'Adjunta un archivo Excel (.xlsx) o CSV.'}), 400
+    try:
+        documentos = _leer_documentos_venta_archivo(archivo)
+    except ValueError as exc:
+        return jsonify({'success': False, 'mensaje': str(exc)}), 400
+    except Exception as exc:
+        logging.exception('[SYNC-PEDIDOS-SAP] No se pudo leer el archivo de pedidos.')
+        return jsonify({'success': False, 'mensaje': f'No se pudo leer el archivo: {exc}'}), 400
+    return _iniciar_job_sincronizacion_pedidos_sap(documentos, 'la lista del Excel')
+
+
+@app.route('/api/sincronizar-pedidos-sap/progreso/<job_id>', methods=['GET'])
+@cross_origin()
+def progreso_sincronizacion_pedidos_sap(job_id):
+    """Devuelve el avance de un trabajo iniciado desde la pantalla de pedidos."""
+    _limpiar_jobs_sincronizacion_pedidos_sap()
+    with SAP_ORDER_CHARS_JOBS_LOCK:
+        job = SAP_ORDER_CHARS_JOBS.get(job_id)
+        if job is None:
+            return jsonify({'success': False, 'mensaje': 'La sincronización ya no está disponible.'}), 404
+        payload = {
+            'success': True,
+            'status': job['status'],
+            'progress': job.get('progress', 0),
+            'stage': job.get('stage', ''),
+            'started_at': job.get('started_at'),
+            'result': job.get('result'),
+        }
+    return jsonify(payload), 200
+
+
 @app.route('/api/importar-pedidos', methods=['POST'])
 @cross_origin()
 def importar_pedidos():
@@ -5816,14 +6650,19 @@ def importar_pedidos():
             return False, None
 
         def insertar_registro(cursor, sales_doc, material, characteristic, value):
-            cursor.execute("""
-                INSERT INTO [OB].[pedidos_exportados] (
-                    sales_document,
-                    material,
-                    characteristic_name,
-                    characteristic_value
-                ) VALUES (?, ?, ?, ?)
-            """, (sales_doc, material, characteristic, value))
+            if tiene_origen_importacion:
+                cursor.execute("""
+                    INSERT INTO [OB].[pedidos_exportados] (
+                        sales_document, material, characteristic_name,
+                        characteristic_value, origen_importacion
+                    ) VALUES (?, ?, ?, ?, ?)
+                """, (sales_doc, material, characteristic, value, 'MANUAL'))
+            else:
+                cursor.execute("""
+                    INSERT INTO [OB].[pedidos_exportados] (
+                        sales_document, material, characteristic_name, characteristic_value
+                    ) VALUES (?, ?, ?, ?)
+                """, (sales_doc, material, characteristic, value))
 
         def procesar_filas(cursor, filas, indices, origen):
             nonlocal registros_insertados
@@ -5910,6 +6749,7 @@ def importar_pedidos():
         try:
             with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
                 cursor = conn.cursor()
+                tiene_origen_importacion = _pedidos_exportados_tiene_origen(cursor)
 
                 if es_excel:
                     logging.info("[IMPORTAR-PEDIDOS] Procesando archivo Excel...")
@@ -6067,21 +6907,34 @@ def obtener_pedidos_importados():
     try:
         with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
             cursor = conn.cursor()
-            cursor.execute("""
-                SELECT TOP (1000)
-                    LTRIM(RTRIM([sales_document])) AS sales_document,
-                    MAX([fecha_importacion]) AS fecha_importacion
-                FROM [DataLakeSCCZ].[OB].[pedidos_exportados] WITH (NOLOCK)
-                WHERE [sales_document] IS NOT NULL
-                  AND LTRIM(RTRIM([sales_document])) <> ''
-                GROUP BY LTRIM(RTRIM([sales_document]))
-                ORDER BY MAX([fecha_importacion]) DESC, LTRIM(RTRIM([sales_document])) DESC
+            tiene_origen_importacion = _pedidos_exportados_tiene_origen(cursor)
+            origen_sql = 'origen_importacion' if tiene_origen_importacion else "CAST('ANTERIOR' AS NVARCHAR(20))"
+            cursor.execute(f"""
+                WITH pedidos_recientes AS (
+                    SELECT
+                        LTRIM(RTRIM([sales_document])) AS sales_document,
+                        {origen_sql} AS origen_importacion,
+                        [fecha_importacion],
+                        [id_importacion],
+                        ROW_NUMBER() OVER (
+                            PARTITION BY LTRIM(RTRIM([sales_document]))
+                            ORDER BY [fecha_importacion] DESC, [id_importacion] DESC
+                        ) AS fila_reciente
+                    FROM [DataLakeSCCZ].[OB].[pedidos_exportados] WITH (NOLOCK)
+                    WHERE [sales_document] IS NOT NULL
+                      AND LTRIM(RTRIM([sales_document])) <> ''
+                )
+                SELECT sales_document, origen_importacion, fecha_importacion
+                FROM pedidos_recientes
+                WHERE fila_reciente = 1
+                ORDER BY fecha_importacion DESC, sales_document DESC
             """)
 
             rows = []
             for row in cursor.fetchall():
                 rows.append({
                     'order': row.sales_document,
+                    'source': row.origen_importacion,
                 })
 
         return jsonify({
@@ -6996,6 +7849,14 @@ if __name__ == '__main__':
     scheduler_thread = threading.Thread(target=run_scheduler, daemon=True, name="DailyScheduler")
     scheduler_thread.start()
     print("[MAIN] -> Hilo de scheduler diario iniciado.")
+
+    # La configuración SQL nace desactivada. El worker no escribe pedidos hasta
+    # que el usuario active la programación y llegue la hora indicada.
+    sap_orders_thread = threading.Thread(
+        target=auto_sync_pedidos_sap_loop, daemon=True, name='SapOrdersAutoSync'
+    )
+    sap_orders_thread.start()
+    print("[MAIN] -> Programador de características SAP iniciado.")
 
     # Ejecutar la aplicación principal. Esto SIEMPRE debe ser lo último.
     app.run(host='0.0.0.0', port=APP_PORT, debug=DEV_MODE, use_reloader=False)

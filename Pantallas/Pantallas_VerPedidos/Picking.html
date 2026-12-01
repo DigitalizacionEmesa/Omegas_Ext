@@ -19,6 +19,33 @@
 </head>
 <body>
   <!-- Header generado por globalHeader.js -->
+  <section id="picking-filter-panel" class="picking-filters" aria-labelledby="picking-filters-title">
+    <h2 id="picking-filters-title" data-translate-key="picking_filters_title">Filtrar pedidos</h2>
+    <div class="picking-filters__controls">
+      <label class="picking-filter-field" for="picking-search">
+        <span data-translate-key="picking_search_label">Buscar</span>
+        <input id="picking-search" type="search" autocomplete="off" data-translate-key-placeholder="picking_search_placeholder" placeholder="Pedido, secuencia, Assy, CWT o MS">
+      </label>
+      <label class="picking-filter-field" for="picking-workcenter">
+        <span data-translate-key="picking_workcenter_label">Tipo</span>
+        <select id="picking-workcenter">
+          <option value="" data-translate-key="picking_workcenter_all">Todos</option>
+          <option value="C">OB-C</option>
+          <option value="W">OB-W</option>
+        </select>
+      </label>
+      <label class="picking-filter-field" for="picking-date-from">
+        <span data-translate-key="picking_date_from">Entrega desde</span>
+        <input id="picking-date-from" type="date">
+      </label>
+      <label class="picking-filter-field" for="picking-date-to">
+        <span data-translate-key="picking_date_to">Entrega hasta</span>
+        <input id="picking-date-to" type="date">
+      </label>
+      <button id="picking-clear-filters" class="picking-clear-filters" type="button" data-translate-key="picking_clear_filters">Limpiar filtros</button>
+    </div>
+    <p id="picking-filter-summary" class="picking-filter-summary" role="status" aria-live="polite"></p>
+  </section>
   <div class="main-grid" id="cardsGrid" style="display: flex; flex-direction: column; gap: 28px; padding: 40px 0; max-width: 1200px; margin: 0 auto;"></div>
 
   <!-- SCRIPT DE LÓGICA DE LA PÁGINA (MODIFICADO Y UNIFICADO) -->
@@ -107,6 +134,71 @@ function buildPedidosSignature(pedidos) {
   })));
 }
 
+function normalizePickingSearch(value) {
+  return String(value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function extractPickingOrderFromQr(value) {
+  const match = String(value ?? '').trim().match(/^SCCZ(\d{8})SCCZ.{2}$/i);
+  return match ? match[1] : '';
+}
+
+function normalizePickingOrderNumber(value) {
+  const orderNumber = String(value ?? '').trim();
+  if (!/^\d+$/.test(orderNumber)) return orderNumber;
+  // Cero iniciales se conservan en el campo; se ignoran solo para comparar
+  // si el backend devuelve el mismo pedido sin formato de ocho cifras.
+  return orderNumber.replace(/^0+(?=\d)/, '');
+}
+
+function getPickingDateValue(value) {
+  if (!value) return '';
+  const raw = String(value).trim();
+  const isoDate = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (isoDate) return isoDate[1];
+
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return '';
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function getFilteredPickingOrders(pedidos) {
+  const rawSearch = document.getElementById('picking-search').value.trim();
+  const qrOrderNumber = extractPickingOrderFromQr(rawSearch);
+  const search = normalizePickingSearch(qrOrderNumber || rawSearch);
+  const workcenter = document.getElementById('picking-workcenter').value;
+  const dateFrom = document.getElementById('picking-date-from').value;
+  const dateTo = document.getElementById('picking-date-to').value;
+
+  return (pedidos || []).filter(pedido => {
+    const pedidoWorkcenter = String(pedido.WCType || '').trim().toUpperCase() === 'W' ? 'W' : 'C';
+    if (workcenter && pedidoWorkcenter !== workcenter) return false;
+
+    const deliveryDate = getPickingDateValue(pedido.DeliveryDate);
+    if (dateFrom && (!deliveryDate || deliveryDate < dateFrom)) return false;
+    if (dateTo && (!deliveryDate || deliveryDate > dateTo)) return false;
+
+    if (!search) return true;
+    const salesOrder = normalizePickingSearch(pedido.SalesOrder);
+    const exactOrderMatch = /^\d+$/.test(search)
+      && /^\d+$/.test(salesOrder)
+      && normalizePickingOrderNumber(salesOrder) === normalizePickingOrderNumber(search);
+    const orderMatch = salesOrder.includes(search) || exactOrderMatch;
+
+    if (qrOrderNumber) return orderMatch;
+    const searchableFields = [pedido.Sequence, pedido.Assy, pedido.CWT, pedido.MS]
+      .map(normalizePickingSearch);
+    return orderMatch || searchableFields.some(value => value.includes(search));
+  });
+}
+
 function renderCards(pedidos, options = {}) {
   const { force = false } = options;
   const nextSignature = buildPedidosSignature(pedidos);
@@ -116,12 +208,23 @@ function renderCards(pedidos, options = {}) {
   }
 
   lastRenderedPedidosSignature = nextSignature;
-  pedidosCache = pedidos;
+  pedidosCache = Array.isArray(pedidos) ? [...pedidos] : [];
+  const filteredPedidos = getFilteredPickingOrders(pedidosCache);
   const grid = document.getElementById('cardsGrid');
+  const summary = document.getElementById('picking-filter-summary');
+  const orderCount = new Set(filteredPedidos.map(pedido => String(pedido.SalesOrder || ''))).size;
+  summary.textContent = getTranslation('picking_filter_summary')
+    .replace('{visible}', String(filteredPedidos.length))
+    .replace('{total}', String(pedidosCache.length))
+    .replace('{orders}', String(orderCount));
+
   grid.innerHTML = '';
-  if (!pedidos.length) {
+  if (!filteredPedidos.length) {
     const vacio = document.createElement('div');
-    vacio.textContent = getTranslation('text_no_picking_orders');
+    vacio.className = 'picking-empty-state';
+    vacio.textContent = pedidosCache.length
+      ? getTranslation('picking_no_filter_matches')
+      : getTranslation('text_no_picking_orders');
     vacio.style.textAlign = 'center';
     vacio.style.color = '#3456a1';
     vacio.style.marginTop = '40px';
@@ -137,23 +240,23 @@ function renderCards(pedidos, options = {}) {
     return isNaN(n) ? 0 : n; 
   }
   
-  // Ordenar todos los pedidos por Sequence primero
-  pedidos.sort((a, b) => getSeqNum(a.Sequence) - getSeqNum(b.Sequence));
+  // Ordenar las líneas filtradas por Sequence primero
+  const orderedPedidos = [...filteredPedidos].sort((a, b) => getSeqNum(a.Sequence) - getSeqNum(b.Sequence));
   
   // Agrupar por SalesOrder manteniendo el orden de aparición (por secuencia)
-  const grouped = {};
+  const grouped = new Map();
   const orderKeys = [];
-  pedidos.forEach(p => {
+  orderedPedidos.forEach(p => {
     const order = p.SalesOrder || '';
-    if (!grouped[order]) {
-      grouped[order] = [];
+    if (!grouped.has(order)) {
+      grouped.set(order, []);
       orderKeys.push(order); // Mantener orden de primera aparición (que ya está ordenado por secuencia)
     }
-    grouped[order].push(p);
+    grouped.get(order).push(p);
   });
   
   orderKeys.forEach(order => {
-    const pedidosGrupo = grouped[order];
+    const pedidosGrupo = grouped.get(order);
     const card = document.createElement('div');
     card.className = 'secuenciacion-card';
     const headerBg = '#1976d2';
@@ -188,6 +291,21 @@ function renderCards(pedidos, options = {}) {
 }
 
     function setupPageLogic() {
+        const filterControls = ['picking-search', 'picking-workcenter', 'picking-date-from', 'picking-date-to'];
+        filterControls.forEach(id => {
+            const control = document.getElementById(id);
+            control.addEventListener(id === 'picking-search' ? 'input' : 'change', () => {
+                renderCards(pedidosCache, { force: true });
+            });
+        });
+        document.getElementById('picking-clear-filters').addEventListener('click', () => {
+            document.getElementById('picking-search').value = '';
+            document.getElementById('picking-workcenter').value = '';
+            document.getElementById('picking-date-from').value = '';
+            document.getElementById('picking-date-to').value = '';
+            renderCards(pedidosCache, { force: true });
+        });
+
         async function cargarPicking() {
             if (document.hidden || pickingRequestInFlight) {
                 return;
@@ -220,9 +338,12 @@ function renderCards(pedidos, options = {}) {
   </script>
   
   <style>
+    .picking-filters{max-width:1200px;margin:18px auto 0;padding:16px 20px;background:#fff;border:1px solid #dce7fb;border-radius:14px;box-shadow:0 2px 10px rgba(0,91,170,.08)}.picking-filters h2{margin:0 0 12px;color:#2a3a4a;font-size:1rem;font-weight:700}.picking-filters__controls{display:grid;grid-template-columns:minmax(220px,2fr) repeat(3,minmax(145px,1fr)) auto;gap:12px;align-items:end}.picking-filter-field{display:flex;flex-direction:column;gap:5px;min-width:0;color:#3456a1;font-size:.82rem;font-weight:700}.picking-filter-field input,.picking-filter-field select{box-sizing:border-box;width:100%;min-height:44px;padding:8px 10px;border:1px solid #cbd8eb;border-radius:8px;background:#fff;color:#26384a;font:inherit;font-weight:500}.picking-filter-field input:focus,.picking-filter-field select:focus,.picking-clear-filters:focus-visible{outline:3px solid rgba(25,118,210,.25);outline-offset:1px;border-color:#1976d2}.picking-clear-filters{min-height:44px;padding:8px 13px;border:1px solid #cbd8eb;border-radius:8px;background:#f7faff;color:#3456a1;font:inherit;font-weight:700;cursor:pointer}.picking-clear-filters:hover{background:#eaf2ff}.picking-filter-summary{min-height:1.2em;margin:10px 0 0;color:#526579;font-size:.88rem}.picking-empty-state{padding:20px;color:#526579}
     .pedido-info-container{align-self:stretch;background:#fff;border:1px solid #dce7fb;border-radius:10px;margin:0;display:flex;flex-direction:column;justify-content:center;padding:8px 10px;align-items:center;box-shadow:0 2px 8px rgba(0,91,170,.08);font-size:1rem;font-weight:600;min-height:64px;min-width:0}.pedido-info-container span{color:#1976d2;font-weight:700;font-size:.82rem;margin-bottom:4px;letter-spacing:.04em;text-align:center;line-height:1.15}.pedido-info-container div{color:#3456a1;font-size:.96rem;font-weight:700;letter-spacing:.01em;text-align:center;line-height:1.2;overflow-wrap:anywhere}.secuenciacion-card{transition:box-shadow .2s,border-color .2s}.secuenciacion-card:hover{box-shadow:0 8px 28px rgba(0,91,170,.18);border-left:8px solid #005baa}.main-grid{display:flex;flex-direction:column;gap:14px;padding:14px clamp(8px,2vw,24px) 24px;max-width:100%;margin:0 auto}.picking-card-header{color:#fff;padding:10px 18px;border-radius:10px 18px 0 0;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.picking-card-title{font-size:1.02rem;font-weight:700;letter-spacing:.02em;line-height:1.2}.picking-card-rows{display:flex;flex-direction:column;padding:8px 10px 10px;gap:8px}.picking-order-row{display:grid;grid-template-columns:minmax(110px,.8fr) minmax(140px,1.2fr) minmax(72px,.55fr) minmax(72px,.55fr) minmax(120px,.9fr) minmax(120px,.9fr) minmax(130px,.9fr);gap:8px;align-items:stretch;padding:0}.picking-order-row--c .picking-info-cell--workcenter{background:#f1f1f1!important;border-color:#e0e0e0!important}.picking-order-row--w .picking-info-cell--workcenter{background:#e8f5e9!important;border-color:#c8e6c9!important}.picking-info-cell--label div{font-size:1.05rem}.picking-order-row--highlight{background:#fff9c4;border-radius:12px;padding:8px}.picking-sequence-pill{display:flex;align-items:center;justify-content:center;background:#eef4ff;border:1px solid #d3e3ff;border-radius:10px;padding:8px 10px;font-size:.94rem;font-weight:700;text-align:center;line-height:1.2}.picking-info-cell--mini{min-width:0}.picking-info-cell--status{min-width:0}
     @media (max-width:1100px){.picking-order-row{grid-template-columns:repeat(4,minmax(110px,1fr));}.picking-sequence-pill{min-height:64px}}
+    @media (max-width:900px){.picking-filters{margin:14px 12px 0}.picking-filters__controls{grid-template-columns:repeat(2,minmax(0,1fr))}.picking-filter-field:first-child{grid-column:1/-1}}
     @media (max-width:700px){.main-grid{padding:14px 10px 20px}.picking-card-header{padding:10px 14px}.picking-card-title{font-size:.96rem}.picking-card-rows{padding:8px}.picking-order-row{grid-template-columns:repeat(2,minmax(110px,1fr));}.pedido-info-container span{font-size:.78rem}.pedido-info-container div{font-size:.92rem}}
+    @media (max-width:520px){.picking-filters{padding:14px}.picking-filters__controls{grid-template-columns:1fr}.picking-filter-field:first-child{grid-column:auto}.picking-clear-filters{width:100%}}
     @media (max-width:420px){.picking-card-header{padding:8px 10px}.picking-card-title{font-size:.88rem}.picking-order-row{grid-template-columns:1fr}.picking-order-row--highlight{padding:6px}.pedido-info-container{min-height:60px}}
   </style>
 
@@ -234,6 +355,7 @@ function renderCards(pedidos, options = {}) {
       function applyTranslations(translations) {
           currentTranslations = translations;
           document.querySelectorAll('[data-translate-key]').forEach(el => { if (translations[el.getAttribute('data-translate-key')]) el.innerHTML = translations[el.getAttribute('data-translate-key')]; });
+          document.querySelectorAll('[data-translate-key-placeholder]').forEach(el => { if (translations[el.getAttribute('data-translate-key-placeholder')]) el.setAttribute('placeholder', translations[el.getAttribute('data-translate-key-placeholder')]); });
           document.querySelectorAll('[data-translate-key-title]').forEach(el => { if (translations[el.getAttribute('data-translate-key-title')]) el.setAttribute('title', translations[el.getAttribute('data-translate-key-title')]); });
       }
       async function loadTranslations(lang) {
@@ -254,7 +376,7 @@ function renderCards(pedidos, options = {}) {
       function changeLanguage(lang) {
           loadTranslations(lang).then(() => {
               if (typeof renderCards === 'function' && typeof pedidosCache !== 'undefined') {
-                  renderCards(pedidosCache);
+                  renderCards(pedidosCache, { force: true });
               }
           });
       }

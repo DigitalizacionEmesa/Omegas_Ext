@@ -1,4 +1,8 @@
 """Diagnóstico de extensiones en pedidos C/W - Revisa por qué no aparecen los datos de extensor."""
+import os
+from project_env import load_project_environment
+load_project_environment()
+
 import pyodbc
 import sys
 
@@ -12,8 +16,8 @@ drivers = [
     "SQL Server",
 ]
 
-user = "sccz"
-pwd = "S@vera,CZ,2024"
+user = os.getenv('OMEGAS_DB_USER_CZ', '')
+pwd = os.getenv('OMEGAS_DB_PASSWORD_CZ', '')
 
 # --- Conectar ---
 conn = None

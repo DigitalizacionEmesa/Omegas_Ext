@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Distribución Assembly/Picking de las 228 filas secuenciadas (27-30/08) + qué columnas usa el resumen pendientes."""
+import os
+from project_env import load_project_environment
+load_project_environment()
+
 import functools, builtins, json, pyodbc
 
 print = functools.partial(builtins.print, flush=True)
-DB_USERCZ = 'sccz'
-DB_PASSWORDCZ = 'S@vera,CZ,2024'
+DB_USERCZ = os.getenv('OMEGAS_DB_USER_CZ', '')
+DB_PASSWORDCZ = os.getenv('OMEGAS_DB_PASSWORD_CZ', '')
 DESDE = '2026-08-27'
 HASTA = '2026-08-30'
 

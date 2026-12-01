@@ -1,0 +1,139 @@
+# Sincronización de características de pedidos con SAP
+
+## Alcance
+
+La pantalla de Omegas ofrece dos opciones:
+
+- **Sincronizar pedidos con SAP** toma los `NumeroPedido` actualmente guardados en `OB.PedidosCabecera`, los envía a SAP y guarda la última instantánea de las características relevantes en `OB.pedidos_exportados`.
+- **Sincronizar lista de pedidos** recibe un Excel `.xlsx` o CSV del usuario, extrae los números de pedido y consulta solo esos documentos en SAP. Reconoce encabezados como `Doc.vtas`, `Sales document`, `Pedido`, `NumeroPedido` o `VBELN`; también acepta una lista sin encabezado en la primera columna.
+
+Ambas opciones comparten la consulta, validación y persistencia de características. La opción con archivo evita consultar pedidos que no están en la lista proporcionada.
+
+El botón de archivo envía `multipart/form-data` al endpoint Omegas `/api/sincronizar-pedidos-sap-archivo`, en el campo `archivo`. Se admiten `.xlsx` y `.csv`; la cabecera del pedido puede ser `Doc.vtas`, `Sales document`, `Pedido`, `NumeroPedido` o `VBELN`. Si no reconoce una cabecera, toma los valores de la primera columna. Los duplicados se eliminan antes de consultar SAP.
+
+El backend envía lotes de hasta 100 pedidos. Cada lote se consulta completamente antes de iniciar la transacción SQL. Si SAP falla o devuelve una respuesta incompleta/incorrecta, no se modifica la tabla. Para los pedidos que SAP confirma como existentes, la transacción sustituye sus filas anteriores por la respuesta nueva, de modo que características que hayan desaparecido o cambiado no queden obsoletas.
+
+No se modifica el reporte `ZSDR_ORDCHAR`. El nuevo endpoint lee `VBAK`/`VBAP` por los `VBELN` recibidos y usa `VC_I_GET_CONFIGURATION`, como el reporte existente. El resultado tiene solo estas cuatro columnas: pedido, material, nombre de característica y valor.
+
+## Características guardadas
+
+Se replica el criterio de `es_caracteristica_relevante` de `/api/importar-pedidos`:
+
+- `GRP_HSK_TYPE`: cualquier valor no vacío, incluido `LH` y valores distintos de `LH`.
+- Con valor no vacío: `GRP_OMEGA_BRACKET_TYPE_TSD`, `GRP_OMEGA_BRACKET_TYPE_HEAD`, `GRP_OMEGA_BRACKET_TYPE_TRAV`, `GRP_OMEGA_BRACKET_TYPE_PIT`, `GRP_OMEGA_BRACKET_QTY_PIT`, `GRP_TIE_BRACKET_QTY` y `GRP_TIE_BRACKET_TYPE`.
+- `GRP_TIE_BRACKET_OPT`: únicamente `Y` o `N`.
+
+La validación se aplica tanto en el handler ABAP como en el backend Omegas.
+
+## Contrato HTTP
+
+- Método: `POST`
+- Nodo ICF que has creado en PRE bajo `bc`: `/sap/bc/ZZWS_ORDER_CHAR`
+- Content-Type: `application/json`
+- Autenticación: la configurada para el nodo ICF; Omegas envía Basic Auth si el perfil activo tiene usuario y contraseña.
+- Máximo: 100 pedidos por petición.
+
+Petición:
+
+```json
+{
+  "sales_documents": ["36038", "36039"]
+}
+```
+
+Respuesta exitosa:
+
+```json
+{
+  "success": true,
+  "message": "Order characteristics retrieved.",
+  "processed_sales_documents": ["36038", "36039"],
+  "rows": [
+    {
+      "sales_document": "36038",
+      "material": "SCOS59001036",
+      "characteristic_name": "GRP_HSK_TYPE",
+      "characteristic_value": "LH"
+    }
+  ]
+}
+```
+
+`processed_sales_documents` contiene solo pedidos que se han encontrado en `VBAK`/`VBAP`. El backend usa esta lista para reemplazar filas guardadas únicamente cuando SAP confirmó que el pedido existe.
+
+## Pasos para crear el objeto en SAP PRE
+
+La clase y el nodo ICF se están preparando en PRE. No se debe activar el servicio en productivo hasta que el código esté revisado, probado y transportado con el proceso habitual.
+
+### 1. Crear la clase HTTP en SE24 (o ADT)
+
+1. La clase global creada en SE24 se llama `ZCL_OMEGAS_ORDER_CHARS` y pertenece al paquete `Z001`.
+2. En modo por formularios, la clase implementa `IF_HTTP_EXTENSION`; el código se pega en el editor del método `IF_HTTP_EXTENSION~HANDLE_REQUEST`, sin los envoltorios `METHOD`/`ENDMETHOD` que genera SE24.
+3. Comprobar la sintaxis y activar la clase. Si hay errores, comprobar la release ABAP, `/UI2/CL_JSON`, la estructura `CONF_OUT` y la firma real de `VC_I_GET_CONFIGURATION` en `SE37`.
+
+### 2. Configurar el nodo ICF en SICF
+
+1. Abrir `SICF` y navegar a `default_host → sap → bc`.
+2. Abrir el nodo `ZZWS_ORDER_CHAR` que has creado bajo `bc`.
+3. Asignar `ZCL_OMEGAS_ORDER_CHARS` como handler HTTP.
+4. Configurar el procedimiento de inicio de sesión según el estándar de Basis.
+5. Activar el nodo únicamente en PRE.
+
+El endpoint PRE tendrá una URL de esta forma:
+
+```text
+http://EMESApDEVapp:8000/sap/bc/ZZWS_ORDER_CHAR?sap-client=100
+```
+
+### 3. Preparar el usuario técnico y accesos
+
+Solicitar a Basis un usuario técnico de solo lectura para el servicio, limitado al mandante y autorizaciones necesarias para consultar documentos de ventas y sus configuraciones. No incluir la contraseña en Git ni en el navegador. Basis debe confirmar la autenticación y el acceso de red desde el servidor de Omegas al host SAP.
+
+### 4. Probar desde SAP PRE
+
+Usar Postman u otra herramienta HTTP desde una estación autorizada. Si SICF requiere autenticación, usar el usuario técnico:
+
+```http
+POST http://EMESApDEVapp:8000/sap/bc/ZZWS_ORDER_CHAR?sap-client=100
+Content-Type: application/json
+Accept: application/json
+```
+
+```json
+{
+  "sales_documents": ["36038"]
+}
+```
+
+Comprobar que:
+
+1. La respuesta sea HTTP 200 y `success` sea `true`.
+2. `processed_sales_documents` incluya `36038` si el pedido existe en SAP.
+3. `rows` contenga solo las nueve características permitidas y cuatro campos por fila.
+4. Los valores coincidan con `ZSDR_ORDCHAR` para un pedido LH, uno no-LH y ejemplos de brackets/TB/PIT.
+5. Un pedido inexistente produzca respuesta válida sin anunciarlo como procesado.
+6. Una petición GET sea rechazada con HTTP 405 y una petición POST sin lista con HTTP 400.
+
+La clase no requiere cambios en `ZSDR_ORDCHAR` ni captura la salida ALV.
+
+## Configuración de Omegas
+
+La selección se guarda en `.env`, que no se versiona:
+
+- `SAP_ORDER_CHARS_PROFILE=PRE`: fuerza PRE para una prueba puntual; el `.env` local actual usa el selector QUA/PRD.
+- Si `SAP_ORDER_CHARS_PROFILE` está vacío, `SAP_ORDER_CHARS_USE_QUA=1` usa QUA (predeterminado). Cambiar a `0` selecciona PRD explícitamente. `SAP_ORDER_CHARS_PROFILE=PRD` también exige `SAP_ORDER_CHARS_USE_QUA=0`.
+- `SAP_ORDER_CHARS_PRE_URL` y `SAP_ORDER_CHARS_PRE_CLIENT` configuran PRE. En local la URL es `http://EMESApDEVapp:8000/sap/bc/ZZWS_ORDER_CHAR` y el mandante es `100`.
+- `SAP_ORDER_CHARS_PRD_URL` y `SAP_ORDER_CHARS_PRD_CLIENT` configuran PRD.
+- `SAP_ORDER_CHARS_QUA_URL` y `SAP_ORDER_CHARS_QUA_CLIENT` configuran QUA. QUA (SID `QAS`) tiene un servidor distinto de PRD, aunque ambos usen mandante `100`. La URL HTTP exacta de QUA está pendiente de confirmar en SICF o con Basis; debe permanecer vacía hasta entonces para evitar consultar PRD accidentalmente.
+- `SAP_ORDER_CHARS_USER` y `SAP_ORDER_CHARS_PASSWORD` contienen las credenciales comunes; se pueden sobrescribir con variables específicas de PRE, PRD o QUA.
+
+`SAP_ORDER_CHARS_PROFILE=PRE` permite probar el sistema PRE de forma explícita. Para volver a la selección QUA/PRD se deja `SAP_ORDER_CHARS_PROFILE` vacío. El cliente se envía como parámetro `sap-client`; el timeout es de 60 segundos por lote. Las credenciales se cargan desde `.env`; no deben añadirse a Git. El cambio de selector requiere reiniciar el backend.
+
+Con PRE o QUA, el backend consulta SAP y prepara los resultados sin escribir en `OB.pedidos_exportados`. También bloquea la importación de la vista previa. Solo PRD, seleccionado explícitamente con `SAP_ORDER_CHARS_USE_QUA=0`, permite persistir características SAP. Mientras `SAP_ORDER_CHARS_QUA_URL` esté vacío, las consultas QUA fallan con un error de configuración y no usan la URL de PRD como alternativa.
+
+## Límites de verificación
+
+- El servicio PRE respondió HTTP 200 en una prueba anterior con 20 pedidos (173 características); el 30-11-2026 devolvió HTTP 500 incluso para un pedido. Ninguna de estas pruebas escribió en SQL.
+- La URL de PRD usada temporalmente para QUA devolvió HTTP 404 el 30-11-2026. La IP de aplicación QAS indicada en SAP GUI acepta TCP/8000, pero devuelve HTTP 503 desde ICM tanto para `ZZWS_ORDER_CHAR` como para `/sap/public/ping`. Esto no confirma la URL ni la activación del servicio en QUA.
+- La petición masiva anterior agotó el timeout de 60 segundos de SAP. La lista desde Excel permite consultar solo los pedidos necesarios.
+- La URL, mandante, autenticación y autorizaciones deben seguir validadas desde el servidor Omegas. `NumeroPedido` se convierte mediante ALPHA en ABAP para buscar `VBAK-VBELN`; la equivalencia se debe confirmar con pedidos reales representativos.

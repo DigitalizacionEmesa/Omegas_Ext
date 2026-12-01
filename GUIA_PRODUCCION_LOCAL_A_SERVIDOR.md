@@ -229,8 +229,8 @@ class ConexionSAP:
                  client='100', user='EMESA.MM', password='EMESA1234'):
         self.url = url
         self.client = client
-        self.user = user
-        self.password = password
+        self.user = os.getenv('SAP_USER', '')
+        self.password = os.getenv('SAP_PASSWORD', '')
     
     def obtener_datos(self, fecha_ini=None, fecha_fin=None):
         """Llamada con timeout y manejo de errores"""
@@ -398,17 +398,21 @@ def guardar():
 **NUNCA commitear credenciales en el código** - usar `.env`:
 
 ```bash
-# .env (NO INCLUIR EN GIT)
-SECRET_KEY=tu_clave_super_secreta_cambiar
-DEV_MODE=False
-DB_SERVER=172.16.10.10
-DB_USER=sccz
-DB_PASSWORD=S@vera,CZ,2024
-DB_DATABASE=DataLakeSCCZ
-SAP_URL=http://EMESApprdapp:8000/sap/bc/z_ordenes
-SAP_CLIENT=100
-SAP_USER=EMESA.MM
-SAP_PASSWORD=EMESA1234
+# .env local (no incluir en Git; partir de .env.example)
+OMEGAS_SECRET_KEY=pon_aqui_una_clave_local
+OMEGAS_DB_USER=usuario_sql
+OMEGAS_DB_PASSWORD=contraseña_sql
+OMEGAS_DB_USER_CZ=usuario_sql_cz
+OMEGAS_DB_PASSWORD_CZ=contraseña_sql_cz
+SAP_ORDER_CHARS_PROFILE=
+SAP_ORDER_CHARS_USE_QUA=1
+SAP_ORDER_CHARS_PRD_URL=http://EMESApprdapp:8000/sap/bc/ZZWS_ORDER_CHAR
+SAP_ORDER_CHARS_PRD_CLIENT=100
+SAP_ORDER_CHARS_QUA_URL=
+SAP_ORDER_CHARS_QUA_CLIENT=100
+SAP_ORDER_CHARS_USER=usuario_sap
+SAP_ORDER_CHARS_PASSWORD=contraseña_sap
+FERNET_KEY=clave_fernet
 ```
 
 ```python
@@ -418,8 +422,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 DB_SERVER = os.getenv('DB_SERVER', '172.16.10.10')
-DB_USER = os.getenv('DB_USER', 'sccz')
-DB_PASSWORD = os.getenv('DB_PASSWORD', 'default')
+DB_USER = os.getenv('OMEGAS_DB_USER', '')
+DB_PASSWORD = os.getenv('OMEGAS_DB_PASSWORD', '')
 # etc
 ```
 

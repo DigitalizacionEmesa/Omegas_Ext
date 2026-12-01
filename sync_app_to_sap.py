@@ -3,13 +3,17 @@
 SOLUCIÓN: Sincroniza el stock de la app con SAP para TODOS los omegas descuadrados.
 Para cada omega, ejecuta sp_Reset_Omega_Stock con el valor de stock de SAP.
 """
+import os
+from project_env import load_project_environment
+load_project_environment()
+
 
 import pyodbc
 import json
 import sys
 
-DB_USERCZ = 'sccz'
-DB_PASSWORDCZ = 'S@vera,CZ,2024'
+DB_USERCZ = os.getenv('OMEGAS_DB_USER_CZ', '')
+DB_PASSWORDCZ = os.getenv('OMEGAS_DB_PASSWORD_CZ', '')
 
 # ── Omegas con descuadre ──
 DESCUADRES = [

@@ -2,6 +2,9 @@
 Script para crear la tabla OB.pedidos_exportados_v2 en DataLakeSCCZ
 Ejecuta el SQL directamente desde Python
 """
+from project_env import load_project_environment
+load_project_environment()
+
 
 import os
 import sys
@@ -11,8 +14,8 @@ from pathlib import Path
 # Configuración de conexión a BD
 SERVER = "172.16.10.10"
 DATABASE = "DataLakeSCCZ"
-USERNAME = os.getenv("DB_USERCZ", "")
-PASSWORD = os.getenv("DB_PASSWORDCZ", "")
+USERNAME = os.getenv("OMEGAS_DB_USER_CZ", "")
+PASSWORD = os.getenv("OMEGAS_DB_PASSWORD_CZ", "")
 
 if not USERNAME or not PASSWORD:
     print("❌ Error: Variables de entorno DB_USERCZ y DB_PASSWORDCZ no configuradas")

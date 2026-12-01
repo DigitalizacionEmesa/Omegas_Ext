@@ -89,6 +89,102 @@
       font-size: 14px;
     }
 
+    .sap-sync-progress-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 2000;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(17, 31, 49, 0.62);
+    }
+
+    .sap-sync-progress-card {
+      width: min(520px, 100%);
+      padding: 30px;
+      border-radius: 12px;
+      background: #fff;
+      box-shadow: 0 18px 55px rgba(0, 0, 0, 0.24);
+      color: #22324a;
+    }
+
+    .sap-sync-progress-card h2 {
+      margin: 0 0 10px;
+      font-size: 21px;
+    }
+
+    .sap-batch-preview-card {
+      width: min(850px, 100%);
+      max-height: 88vh;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .sap-batch-preview-list {
+      min-height: 0;
+      overflow: auto;
+      border: 1px solid #dbe5f0;
+      border-radius: 6px;
+    }
+
+    .sap-batch-preview-list table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    .sap-batch-preview-list th, .sap-batch-preview-list td {
+      padding: 9px 12px;
+      border-bottom: 1px solid #e7edf5;
+      text-align: left;
+    }
+
+    .sap-batch-preview-list th { position: sticky; top: 0; background: #eef5fc; }
+    .sap-batch-preview-actions { display: flex; justify-content: flex-end; gap: 10px; }
+
+    .sap-sync-progress-stage {
+      min-height: 42px;
+      margin: 0 0 18px;
+      color: #4d6581;
+      line-height: 1.45;
+    }
+
+    .sap-sync-progress-track {
+      height: 14px;
+      overflow: hidden;
+      border-radius: 99px;
+      background: #e7edf5;
+    }
+
+    .sap-sync-progress-fill {
+      width: 2%;
+      height: 100%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, #2583d8, #34a5e5);
+      transition: width 0.45s ease;
+    }
+
+    .sap-sync-progress-meta {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 10px;
+      color: #33506f;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .sap-sync-progress-eta {
+      margin: 18px 0 0;
+      color: #4d6581;
+      font-size: 14px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .sap-sync-progress-fill { transition: none; }
+    }
+
     .import-actions-row {
       display: flex;
       align-items: center;
@@ -198,6 +294,32 @@
       text-align: center;
     }
 
+    .imported-order-source-badge {
+      display: inline-flex;
+      align-items: center;
+      min-height: 24px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .imported-order-source-badge.source-sap {
+      background: #e4f2ff;
+      color: #155b91;
+    }
+
+    .imported-order-source-badge.source-manual {
+      background: #e8f5e9;
+      color: #256b35;
+    }
+
+    .imported-order-source-badge.source-legacy {
+      background: #f1f3f5;
+      color: #5c6670;
+    }
+
     @media (max-width: 760px) {
       .import-template-columns,
       .import-template-preview-grid {
@@ -237,8 +359,25 @@
     <div class="card" onclick="window.location.href='/Pantallas/Pantallas_Pedidos/Sequenced_Omegas.html'" style="display: flex; align-items: center; justify-content: center; cursor:pointer;">
       <div class="card-title" style="text-align: center; width: 100%;" data-translate-key="sequenced_orders_card">PEDIDOS SECUENCIADOS</div>
     </div>
-    <div class="card" onclick="abrirModalImportacion()" style="display: flex; align-items: center; justify-content: center; cursor:pointer;">
-      <div class="card-title" style="text-align: center; width: 100%;" data-translate-key="import_orders_card">IMPORTAR PEDIDOS</div>
+    <div class="card" id="syncPedidosSapCard" onclick="sincronizarPedidosSap()" style="display: none; align-items: center; justify-content: center; cursor:pointer;">
+      <div class="card-title" style="text-align: center; width: 100%;" data-translate-key="sync_orders_card">SINCRONIZAR PEDIDOS CON SAP</div>
+    </div>
+    <div class="card" onclick="abrirConfiguracionSapAutomatica()" style="display: flex; align-items: center; justify-content: center; cursor:pointer;">
+      <div class="card-title" style="text-align: center; width: 100%;" data-translate-key="auto_sync_orders_card">IMPORTACIÓN AUTOMÁTICA SAP</div>
+    </div>
+    <div class="card" id="previewPedidosSapCard" onclick="sincronizarPedidosSap(true)" style="display: none; align-items: center; justify-content: center; cursor:pointer;">
+      <div class="card-title" style="text-align: center; width: 100%;" data-translate-key="sap_batch_preview_card">REVISAR PRIMER LOTE SAP</div>
+    </div>
+    <div class="card" id="syncPedidosSapExcelCard" onclick="seleccionarArchivoPedidosSap()" style="display: none; flex-direction: column; align-items: center; justify-content: center; cursor:pointer; text-align: center;">
+      <div class="card-title" style="width: 100%;" data-translate-key="sync_orders_excel_card">SINCRONIZAR PEDIDOS DESDE EXCEL</div>
+      <small style="margin-top: 10px; color: #4d6581;" data-translate-key="sync_orders_excel_hint">Sube un Excel o CSV con los números de pedido</small>
+    </div>
+    <div class="card" id="importPedidosManualCard" onclick="abrirModalImportacion()" style="display: flex; flex-direction: column; align-items: center; justify-content: center; cursor:pointer; text-align: center;">
+      <div class="card-title" style="width: 100%;" data-translate-key="import_orders_card">IMPORTAR PEDIDOS</div>
+      <small style="margin-top: 10px; color: #4d6581;" data-translate-key="import_orders_manual_hint">Importa manualmente un archivo con características</small>
+    </div>
+    <div class="card" onclick="abrirModalPedidosImportados()" style="display: flex; align-items: center; justify-content: center; cursor:pointer;">
+      <div class="card-title" style="text-align: center; width: 100%;" data-translate-key="button_view_imported_orders">PEDIDOS SINCRONIZADOS</div>
     </div>
     <!--
     <div class="card" onclick="abrirModalExportarEX()" style="display: flex; align-items: center; justify-content: center; cursor:pointer;">
@@ -247,14 +386,32 @@
     -->
   </div>
 
-  <!-- MODAL DE IMPORTACIÓN DE PEDIDOS -->
+  <div id="configuracionSapAutomaticaModal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 1000; justify-content: center; align-items: center; padding: 20px;">
+    <div style="background: white; border-radius: 8px; padding: 28px; width: min(480px, 100%); max-height: 90vh; overflow-y: auto;">
+      <h2 data-translate-key="auto_sync_orders_title">Importación automática desde SAP</h2>
+      <p data-translate-key="auto_sync_orders_explanation">Cada día se consultan los pedidos activos de Omegas en SAP en lotes de hasta 100. La hora corresponde al servidor de la aplicación. Si activas la opción después de esa hora, se ejecutará hoy.</p>
+      <label style="display:block; margin-bottom: 14px;"><input id="autoSyncSapEnabled" type="checkbox"> <span data-translate-key="auto_sync_orders_enabled">Activar sincronización diaria</span></label>
+      <label for="autoSyncSapTime" data-translate-key="auto_sync_orders_time">Hora diaria</label>
+      <input id="autoSyncSapTime" type="time" value="02:00" style="display:block; margin: 8px 0 16px; padding: 8px;">
+      <label for="autoSyncSapPassword" data-translate-key="auto_sync_orders_password">Confirma tu contraseña</label>
+      <input id="autoSyncSapPassword" type="password" autocomplete="current-password" style="display:block; margin: 8px 0 16px; padding: 8px; width: 100%; box-sizing: border-box;">
+      <p id="autoSyncSapLastRun" style="color:#4d6581;"></p>
+      <p id="autoSyncSapMessage" role="status" aria-live="polite"></p>
+      <div style="display:flex; justify-content:flex-end; gap:10px;">
+        <button type="button" class="import-action-btn secondary" onclick="cerrarConfiguracionSapAutomatica()" data-translate-key="sap_settings_cancel">Cancelar</button>
+        <button type="button" id="autoSyncSapSave" class="import-action-btn success" onclick="guardarConfiguracionSapAutomatica()" data-translate-key="auto_sync_orders_save">Guardar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- IMPORTACIÓN MANUAL DE PEDIDOS (FLUJO ANTERIOR) -->
   <div id="importModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background-color: rgba(0, 0, 0, 0.5); z-index: 1000; justify-content: center; align-items: center;">
-    <div style="background-color: white; padding: 30px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1); max-width: 760px; width: 90%;">
+    <div style="background-color: white; padding: 30px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1); max-width: 760px; width: 90%; max-height: 90vh; overflow-y: auto;">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
         <h2 style="margin: 0;" data-translate-key="import_orders_title">IMPORTAR PEDIDOS</h2>
         <button onclick="cerrarModalImportacion()" style="background: none; border: none; font-size: 24px; cursor: pointer; color: #666;" data-translate-key-title="button_close">×</button>
       </div>
-      
+
       <div style="background-color: #f9f9f9; border: 1px solid #e0e0e0; border-radius: 4px; padding: 15px; margin-bottom: 20px;">
         <p style="margin: 0 0 10px 0; font-weight: bold;" data-translate-key="import_orders_required_format_label">📋 Formato requerido:</p>
         <div class="import-template-columns">
@@ -296,9 +453,9 @@
           Si para un mismo Sales document y Material existe <strong>GRP_HSK_TYPE = LH</strong>, el sistema buscará también <strong>GRP_OMEGA_BRACKET_TYPE_TSD</strong> y guardará su Characteristic Value.
         </p>
       </div>
-      
+
       <div style="margin-bottom: 20px;">
-        <label style="display: block; margin-bottom: 10px; font-weight: bold;" data-translate-key="import_orders_select_file">Selecciona un archivo:</label>
+        <label for="archivoImportacion" style="display: block; margin-bottom: 10px; font-weight: bold;" data-translate-key="import_orders_select_file">Selecciona un archivo:</label>
         <input type="file" id="archivoImportacion" accept=".xlsx,.xls,.csv" style="display: block; margin-bottom: 15px; width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px;">
         <small style="color: #666;" data-translate-key="import_orders_supported_formats">Formatos soportados: Excel (.xlsx, .xls) y CSV. La estructura de columnas debe ser exactamente la misma en ambos casos.</small>
       </div>
@@ -308,24 +465,65 @@
         <div class="import-actions-group">
           <button onclick="abrirModalPedidosImportados()" class="import-action-btn primary" data-translate-key="button_view_imported_orders">Ver los pedidos ya importados</button>
           <button onclick="cerrarModalImportacion()" class="import-action-btn secondary" data-translate-key="sap_settings_cancel">Cancelar</button>
-          <button onclick="procesarImportacion()" class="import-action-btn success" data-translate-key="button_import_data">Importar</button>
+          <button id="botonImportarManual" onclick="procesarImportacion()" class="import-action-btn success" data-translate-key="button_import_data">Importar</button>
         </div>
       </div>
+      <div id="mensajeImportacion" role="status" aria-live="polite" style="margin-top: 15px; padding: 10px; border-radius: 4px; display: none;"></div>
+    </div>
+  </div>
 
-      <div id="mensajeImportacion" style="margin-top: 15px; padding: 10px; border-radius: 4px; display: none;"></div>
+  <input id="pedidosSapExcelInput" type="file" accept=".xlsx,.csv" style="display: none;" onchange="sincronizarPedidosSapDesdeExcel(event)">
+
+  <div id="mensajeSincronizacionSAP" role="status" aria-live="polite" style="display: none; margin: 16px 0; padding: 12px 16px; border-radius: 4px;"></div>
+
+  <div id="sincronizacionSAPProgreso" class="sap-sync-progress-overlay" role="dialog" aria-modal="true" aria-labelledby="sincronizacionSAPProgresoTitulo" aria-live="polite">
+    <div class="sap-sync-progress-card">
+      <h2 id="sincronizacionSAPProgresoTitulo" data-translate-key="sync_orders_progress_title">Sincronizando pedidos</h2>
+      <p id="sincronizacionSAPProgresoEtapa" class="sap-sync-progress-stage" data-translate-key="sync_orders_progress_preparing">Preparando la sincronización…</p>
+      <div class="sap-sync-progress-track" role="progressbar" aria-label="Progreso de sincronización" aria-valuemin="0" aria-valuemax="100" aria-valuenow="2">
+        <div id="sincronizacionSAPProgresoBarra" class="sap-sync-progress-fill"></div>
+      </div>
+      <div class="sap-sync-progress-meta">
+        <span id="sincronizacionSAPProgresoPorcentaje">2%</span>
+        <span><span data-translate-key="sync_orders_progress_elapsed">Transcurrido</span>: <span id="sincronizacionSAPTiempoTranscurrido">0 s</span></span>
+      </div>
+      <p id="sincronizacionSAPTiempoRestante" class="sap-sync-progress-eta" data-translate-key="sync_orders_progress_calculating">Calculando tiempo restante aproximado…</p>
+    </div>
+  </div>
+
+  <div id="primerLoteSapModal" class="sap-sync-progress-overlay" role="dialog" aria-modal="true" aria-labelledby="primerLoteSapTitulo">
+    <div class="sap-sync-progress-card sap-batch-preview-card">
+      <h2 id="primerLoteSapTitulo" data-translate-key="sap_batch_preview_title">Primer lote de pedidos SAP</h2>
+      <p id="primerLoteSapResumen" role="status" aria-live="polite"></p>
+      <p data-translate-key="sap_batch_preview_note">Se importarán únicamente los pedidos confirmados por SAP. Los pedidos con 0 características sustituirán sus datos anteriores por una lista vacía.</p>
+      <div class="sap-batch-preview-list">
+        <table>
+          <thead><tr>
+            <th data-translate-key="sap_batch_preview_order">Pedido</th>
+            <th data-translate-key="sap_batch_preview_status">Estado SAP</th>
+            <th data-translate-key="sap_batch_preview_count">Características</th>
+          </tr></thead>
+          <tbody id="primerLoteSapFilas"></tbody>
+        </table>
+      </div>
+      <div id="primerLoteSapMensaje" role="status" aria-live="polite"></div>
+      <div class="sap-batch-preview-actions">
+        <button type="button" id="primerLoteSapCancelar" class="import-action-btn secondary" onclick="cerrarPrimerLoteSap()" data-translate-key="sap_settings_cancel">Cancelar</button>
+        <button type="button" id="primerLoteSapImportar" class="import-action-btn success" onclick="importarPrimerLoteSap()" data-translate-key="sap_batch_preview_import">Importar este lote</button>
+      </div>
     </div>
   </div>
 
   <div id="pedidosImportadosModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background-color: rgba(0, 0, 0, 0.5); z-index: 1100; justify-content: center; align-items: center;">
     <div style="background-color: white; padding: 30px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1); max-width: 1100px; width: 94%;">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
-        <h2 style="margin: 0;" data-translate-key="imported_orders_title">PEDIDOS YA IMPORTADOS</h2>
+        <h2 style="margin: 0;" data-translate-key="imported_orders_title">PEDIDOS IMPORTADOS</h2>
         <button onclick="cerrarModalPedidosImportados()" style="background: none; border: none; font-size: 24px; cursor: pointer; color: #666;" data-translate-key-title="button_close">×</button>
       </div>
 
       <div class="imported-orders-summary">
         <div>
-          <strong data-translate-key="imported_orders_summary_label">Últimos pedidos importados guardados en la tabla</strong>
+          <strong data-translate-key="imported_orders_summary_label">Pedidos importados guardados en la tabla</strong>
           <div id="pedidosImportadosResumen" style="margin-top: 4px; color: #4d6581;">-</div>
         </div>
         <button id="refrescarPedidosImportadosBtn" onclick="cargarPedidosImportados()" class="import-action-btn primary">
@@ -349,11 +547,12 @@
           <thead>
             <tr>
               <th data-translate-key="imported_orders_col_order">Orders</th>
+              <th data-translate-key="imported_orders_col_origin">Origen</th>
             </tr>
           </thead>
           <tbody id="pedidosImportadosTbody">
             <tr>
-              <td colspan="1" class="imported-orders-state" data-translate-key="imported_orders_loading">Cargando pedidos importados...</td>
+              <td colspan="2" class="imported-orders-state" data-translate-key="imported_orders_loading">Cargando pedidos importados...</td>
             </tr>
           </tbody>
         </table>
@@ -415,51 +614,61 @@
 
   <!-- SCRIPT DE VALIDACIÓN DE PERMISOS (NUEVO SISTEMA) -->
   <script>
-    // ===== FUNCIONES DE IMPORTACIÓN =====
+    // ===== SINCRONIZACIÓN SAP DE PEDIDOS =====
     let pedidosImportadosRows = [];
-    
-    // Descargar plantilla base para importar pedidos.
-    function descargarPlantilla() {
-      const headers = ['Sales document', 'Material', 'Characteristic Name', 'Characteristic Value'];
-      const plantillaRows = [
-        ['35850', 'SCOS59001035', 'GRP_HSK_TYPE', 'LH'],
-        ['35850', 'SCOS59001035', 'GRP_OMEGA_BRACKET_TYPE_TSD', 'TSD21_O_A2_1002'],
-        ['35850', 'SCOS59001035', 'GRP_SOURCING_ZONE', 'SC-EU'],
-        ['35850', 'SCOS59001035', 'GRP_INSTALLATION_ZONE', 'EU'],
-        ['', '', '', '']
-      ];
+    let sincronizacionPedidosSapEnCurso = false;
 
-      const csvLines = [headers, ...plantillaRows].map(row =>
-        row.map(cell => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(';')
-      );
-      const csvContent = `\uFEFFsep=;\r\n${csvLines.join('\r\n')}`;
-
-      // Crear blob y descargar
-      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-      const link = document.createElement('a');
-      const url = URL.createObjectURL(blob);
-      
-      link.setAttribute('href', url);
-      link.setAttribute('download', 'plantilla_importar_pedidos.csv');
-      link.style.visibility = 'hidden';
-      
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+    async function abrirConfiguracionSapAutomatica() {
+      const modal = document.getElementById('configuracionSapAutomaticaModal');
+      const mensaje = document.getElementById('autoSyncSapMessage');
+      modal.style.display = 'flex';
+      document.getElementById('autoSyncSapPassword').value = '';
+      mensaje.textContent = getTranslation('auto_sync_orders_loading');
+      try {
+        const response = await fetch('/api/pedidos-sap/configuracion-automatica');
+        const config = await response.json();
+        if (!response.ok || !config.success) throw new Error(config.mensaje || getTranslation('auto_sync_orders_error'));
+        document.getElementById('autoSyncSapEnabled').checked = config.enabled;
+        document.getElementById('autoSyncSapTime').value = config.time || '02:00';
+        document.getElementById('autoSyncSapLastRun').textContent = config.last_attempt_at
+          ? `${getTranslation('auto_sync_orders_last_run')}: ${new Date(config.last_attempt_at).toLocaleString()} · ${config.last_status || ''} · ${config.last_message || ''}`
+          : getTranslation('auto_sync_orders_never_run');
+        mensaje.textContent = '';
+      } catch (error) {
+        mensaje.textContent = error.message;
+      }
     }
 
-    function abrirModalImportacion() {
-      document.getElementById('importModal').style.display = 'flex';
-      document.getElementById('archivoImportacion').value = '';
-      document.getElementById('mensajeImportacion').style.display = 'none';
-      document.getElementById('mensajeImportacion').innerHTML = '';
+    function cerrarConfiguracionSapAutomatica() {
+      document.getElementById('configuracionSapAutomaticaModal').style.display = 'none';
+      document.getElementById('autoSyncSapPassword').value = '';
     }
 
-    function cerrarModalImportacion() {
-      document.getElementById('importModal').style.display = 'none';
-      document.getElementById('archivoImportacion').value = '';
-      document.getElementById('mensajeImportacion').style.display = 'none';
-      document.getElementById('mensajeImportacion').innerHTML = '';
+    async function guardarConfiguracionSapAutomatica() {
+      const boton = document.getElementById('autoSyncSapSave');
+      const mensaje = document.getElementById('autoSyncSapMessage');
+      boton.disabled = true;
+      try {
+        const usuario = JSON.parse(localStorage.getItem('usuarioSGA') || '{}');
+        const response = await fetch('/api/pedidos-sap/configuracion-automatica', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            enabled: document.getElementById('autoSyncSapEnabled').checked,
+            time: document.getElementById('autoSyncSapTime').value,
+            user: usuario.num_operario,
+            password: document.getElementById('autoSyncSapPassword').value
+          })
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.mensaje || getTranslation('auto_sync_orders_error'));
+        mensaje.textContent = getTranslation('auto_sync_orders_saved');
+      } catch (error) {
+        mensaje.textContent = error.message;
+      } finally {
+        document.getElementById('autoSyncSapPassword').value = '';
+        boton.disabled = false;
+      }
     }
 
     function escapeHtml(value) {
@@ -477,17 +686,26 @@
       if (!rows || rows.length === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="1" class="imported-orders-state">${getTranslation('imported_orders_empty')}</td>
+            <td colspan="2" class="imported-orders-state">${getTranslation('imported_orders_empty')}</td>
           </tr>
         `;
         return;
       }
 
-      tbody.innerHTML = rows.map(row => `
-        <tr>
-          <td>${escapeHtml(row.order)}</td>
-        </tr>
-      `).join('');
+      tbody.innerHTML = rows.map(row => {
+        const origen = String(row.source || 'ANTERIOR').trim().toUpperCase();
+        const badge = origen === 'SAP'
+          ? { key: 'imported_orders_source_sap', css: 'source-sap' }
+          : origen === 'MANUAL'
+            ? { key: 'imported_orders_source_manual', css: 'source-manual' }
+            : { key: 'imported_orders_source_legacy', css: 'source-legacy' };
+        return `
+          <tr>
+            <td>${escapeHtml(row.order)}</td>
+            <td><span class="imported-order-source-badge ${badge.css}">${getTranslation(badge.key)}</span></td>
+          </tr>
+        `;
+      }).join('');
     }
 
     function filtrarPedidosImportados() {
@@ -510,7 +728,7 @@
       mensaje.innerHTML = '';
       tbody.innerHTML = `
         <tr>
-          <td colspan="1" class="imported-orders-state">${getTranslation('imported_orders_loading')}</td>
+          <td colspan="2" class="imported-orders-state">${getTranslation('imported_orders_loading')}</td>
         </tr>
       `;
       resumen.textContent = getTranslation('imported_orders_loading');
@@ -530,7 +748,7 @@
         pedidosImportadosRows = [];
         tbody.innerHTML = `
           <tr>
-            <td colspan="1" class="imported-orders-state">${getTranslation('imported_orders_error_default')}</td>
+            <td colspan="2" class="imported-orders-state">${getTranslation('imported_orders_error_default')}</td>
           </tr>
         `;
         resumen.textContent = getTranslation('imported_orders_error_default');
@@ -558,122 +776,423 @@
       document.getElementById('pedidosImportadosSearch').value = '';
     }
 
-    // Función para parsear CSV
-    function parseCSV(csvText) {
-      const lines = csvText.split('\n').filter(line => line.trim() !== '');
-      const rows = [];
-      
-      lines.forEach(line => {
-        // Parsear CSV correctamente manejando comillas
-        const matches = line.match(/("([^"]*)"|[^,]*)/g);
-        const row = matches.map(cell => {
-          cell = cell.trim();
-          if (cell.startsWith('"') && cell.endsWith('"')) {
-            return cell.slice(1, -1);
-          }
-          return cell;
-        });
-        rows.push(row);
-      });
-      
-      return rows;
+    function descargarPlantilla() {
+      const headers = ['Sales document', 'Material', 'Characteristic Name', 'Characteristic Value'];
+      const rows = [
+        ['35850', 'SCOS59001035', 'GRP_HSK_TYPE', 'LH'],
+        ['35850', 'SCOS59001035', 'GRP_OMEGA_BRACKET_TYPE_TSD', 'TSD21_O_A2_1002'],
+        ['35850', 'SCOS59001035', 'GRP_SOURCING_ZONE', 'SC-EU'],
+        ['35850', 'SCOS59001035', 'GRP_INSTALLATION_ZONE', 'EU'],
+        ['', '', '', '']
+      ];
+      const csvLines = [headers, ...rows].map(row =>
+        row.map(cell => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(';')
+      );
+      const blob = new Blob([`\uFEFFsep=;\r\n${csvLines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
+      const link = document.createElement('a');
+      const url = URL.createObjectURL(blob);
+      link.href = url;
+      link.download = 'plantilla_importar_pedidos.csv';
+      link.style.visibility = 'hidden';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
     }
 
-    // Función para validar columnas
-    function validarColumnas(headers) {
-      const columnasRequeridas = ['Sales document', 'Material', 'Characteristic Name', 'Characteristic Value'];
-      const headersNormalizados = headers.map(h => h.trim());
-      
-      // Verificar que existan todas las columnas requeridas
-      return columnasRequeridas.every(col => 
-        headersNormalizados.some(h => h === col)
-      );
+    function abrirModalImportacion() {
+      if (sincronizacionPedidosSapEnCurso) return;
+      document.getElementById('importModal').style.display = 'flex';
+      document.getElementById('archivoImportacion').value = '';
+      document.getElementById('mensajeImportacion').style.display = 'none';
+      document.getElementById('mensajeImportacion').textContent = '';
+    }
+
+    function cerrarModalImportacion() {
+      document.getElementById('importModal').style.display = 'none';
+      document.getElementById('archivoImportacion').value = '';
+      document.getElementById('mensajeImportacion').style.display = 'none';
+      document.getElementById('mensajeImportacion').textContent = '';
     }
 
     async function procesarImportacion() {
       const archivo = document.getElementById('archivoImportacion').files[0];
       const mensajeDiv = document.getElementById('mensajeImportacion');
-
+      const boton = document.getElementById('botonImportarManual');
+      if (sincronizacionPedidosSapEnCurso) return;
       if (!archivo) {
         mensajeDiv.style.display = 'block';
         mensajeDiv.style.backgroundColor = '#fee';
         mensajeDiv.style.color = '#c33';
         mensajeDiv.style.borderLeft = '4px solid #c33';
-        mensajeDiv.innerHTML = `⚠️ ${getTranslation('import_orders_select_file_warning')}`;
+        mensajeDiv.textContent = `⚠️ ${getTranslation('import_orders_select_file_warning')}`;
         return;
       }
 
       try {
         const usuarioActual = JSON.parse(localStorage.getItem('usuarioSGA') || '{}');
-        if (!usuarioActual.id) {
-          throw new Error(getTranslation('import_orders_no_active_session'));
-        }
+        if (!usuarioActual.id) throw new Error(getTranslation('import_orders_no_active_session'));
 
+        sincronizacionPedidosSapEnCurso = true;
+        boton.disabled = true;
+        ['syncPedidosSapCard', 'syncPedidosSapExcelCard', 'importPedidosManualCard'].forEach(id => {
+          const card = document.getElementById(id);
+          card.style.opacity = '0.65';
+          card.style.pointerEvents = 'none';
+        });
         mensajeDiv.style.display = 'block';
         mensajeDiv.style.backgroundColor = '#e3f2fd';
         mensajeDiv.style.color = '#1565c0';
         mensajeDiv.style.borderLeft = '4px solid #1565c0';
-        mensajeDiv.innerHTML = `⏳ ${getTranslation('import_orders_uploading')}`;
+        mensajeDiv.textContent = `⏳ ${getTranslation('import_orders_uploading')}`;
 
         const formData = new FormData();
         formData.append('archivo', archivo);
         formData.append('usuarioId', usuarioActual.id);
-
-        // Enviar archivo al servidor
         const response = await fetch('/api/importar-pedidos', {
           method: 'POST',
           body: formData,
-          headers: {
-            'Authorization': `Bearer ${usuarioActual.token || ''}`
-          }
+          headers: { 'Authorization': `Bearer ${usuarioActual.token || ''}` }
         });
-
         const resultado = await response.json();
+        if (!response.ok) throw new Error(resultado.mensaje || getTranslation('import_orders_error_default'));
 
-        if (response.ok) {
-          mensajeDiv.style.backgroundColor = '#e8f5e9';
-          mensajeDiv.style.color = '#2e7d32';
-          mensajeDiv.style.borderLeft = '4px solid #2e7d32';
-          
-          let htmlMensaje = `✅ ${resultado.mensaje}`;
-          if (resultado.errores && resultado.errores.length > 0) {
-            htmlMensaje += `<br><small style="margin-top: 5px; display: block; color: #f57c00;">⚠️ ${resultado.errores.length} advertencias</small>`;
-          }
-          
-          mensajeDiv.innerHTML = htmlMensaje;
-          
-          // Limpiar y cerrar después de 2 segundos
-          setTimeout(() => {
-            cerrarModalImportacion();
-          }, 2000);
-        } else {
-          throw new Error(resultado.mensaje || getTranslation('import_orders_error_default'));
+        mensajeDiv.style.backgroundColor = '#e8f5e9';
+        mensajeDiv.style.color = '#2e7d32';
+        mensajeDiv.style.borderLeft = '4px solid #2e7d32';
+        mensajeDiv.textContent = `✅ ${resultado.mensaje}`;
+        if (resultado.errores && resultado.errores.length) {
+          const advertencias = document.createElement('small');
+          advertencias.style.cssText = 'margin-top: 5px; display: block; color: #f57c00;';
+          advertencias.textContent = `⚠️ ${resultado.errores.length} ${getTranslation('import_orders_warnings')}`;
+          mensajeDiv.appendChild(advertencias);
         }
+        window.setTimeout(cerrarModalImportacion, 2000);
       } catch (error) {
-        console.error('Error en importación:', error);
+        console.error('Error en importación manual de pedidos:', error);
         mensajeDiv.style.display = 'block';
         mensajeDiv.style.backgroundColor = '#fee';
         mensajeDiv.style.color = '#c33';
         mensajeDiv.style.borderLeft = '4px solid #c33';
-        mensajeDiv.innerHTML = `❌ ${getTranslation('alert_import_error')} ${error.message}`;
+        mensajeDiv.textContent = `❌ ${getTranslation('alert_import_error')} ${error.message}`;
+      } finally {
+        boton.disabled = false;
+        sincronizacionPedidosSapEnCurso = false;
+        ['syncPedidosSapCard', 'syncPedidosSapExcelCard', 'importPedidosManualCard'].forEach(id => {
+          const card = document.getElementById(id);
+          card.style.opacity = '';
+          card.style.pointerEvents = '';
+        });
       }
     }
 
-    // Cerrar modal al hacer clic fuera de él
+    function formatoDuracionSincronizacion(segundos) {
+      const total = Math.max(0, Math.floor(segundos));
+      if (total < 60) return `${total} s`;
+      const minutos = Math.floor(total / 60);
+      const resto = total % 60;
+      return resto ? `${minutos} min ${resto} s` : `${minutos} min`;
+    }
+
+    function actualizarPantallaProgresoSap(estado, inicioMs) {
+      const progreso = Math.min(100, Math.max(0, Number(estado.progress) || 0));
+      const transcurrido = Math.max(0, (Date.now() - inicioMs) / 1000);
+      const barra = document.getElementById('sincronizacionSAPProgresoBarra');
+      const porcentaje = document.getElementById('sincronizacionSAPProgresoPorcentaje');
+      const etapa = document.getElementById('sincronizacionSAPProgresoEtapa');
+      const restante = document.getElementById('sincronizacionSAPTiempoRestante');
+      const tiempo = document.getElementById('sincronizacionSAPTiempoTranscurrido');
+      const progressbar = barra.parentElement;
+
+      barra.style.width = `${progreso}%`;
+      porcentaje.textContent = `${Math.round(progreso)}%`;
+      etapa.textContent = estado.stage || getTranslation('sync_orders_progress_working');
+      tiempo.textContent = formatoDuracionSincronizacion(transcurrido);
+      progressbar.setAttribute('aria-valuenow', String(Math.round(progreso)));
+
+      if (progreso >= 8 && progreso < 100) {
+        const estimadoRestante = transcurrido * ((100 - progreso) / progreso);
+        restante.textContent = `${getTranslation('sync_orders_progress_remaining')} ${formatoDuracionSincronizacion(estimadoRestante)}.`;
+      } else if (progreso >= 100) {
+        restante.textContent = getTranslation('sync_orders_progress_finishing');
+      } else {
+        restante.textContent = getTranslation('sync_orders_progress_calculating');
+      }
+    }
+
+    async function ejecutarSincronizacionSapConProgreso(urlInicio, opcionesInicio, titulo) {
+      const overlay = document.getElementById('sincronizacionSAPProgreso');
+      const tituloElemento = document.getElementById('sincronizacionSAPProgresoTitulo');
+      const inicioMs = Date.now();
+      const usuarioActual = JSON.parse(localStorage.getItem('usuarioSGA') || '{}');
+      if (!usuarioActual.id) throw new Error(getTranslation('import_orders_no_active_session'));
+
+      tituloElemento.textContent = titulo;
+      overlay.style.display = 'flex';
+      actualizarPantallaProgresoSap({ progress: 2, stage: getTranslation('sync_orders_progress_preparing') }, inicioMs);
+      const temporizador = window.setInterval(() => {
+        const etapaActual = document.getElementById('sincronizacionSAPProgresoEtapa').textContent;
+        const porcentajeActual = Number(document.getElementById('sincronizacionSAPProgresoPorcentaje').textContent.replace('%', ''));
+        actualizarPantallaProgresoSap({ progress: porcentajeActual, stage: etapaActual }, inicioMs);
+      }, 1000);
+
+      try {
+        const response = await fetch(urlInicio, {
+          ...opcionesInicio,
+          headers: {
+            ...(opcionesInicio.headers || {}),
+            'Authorization': `Bearer ${usuarioActual.token || ''}`
+          }
+        });
+        const inicio = await response.json();
+        if (!response.ok || !inicio.success) {
+          throw new Error(inicio.mensaje || getTranslation('sync_orders_error'));
+        }
+
+        let resultado;
+        if (inicio.complete) {
+          resultado = inicio;
+        } else {
+          if (!inicio.job_id) throw new Error(getTranslation('sync_orders_progress_missing_job'));
+          while (true) {
+            await new Promise(resolve => window.setTimeout(resolve, 1000));
+            const respuestaProgreso = await fetch(
+              `/api/sincronizar-pedidos-sap/progreso/${encodeURIComponent(inicio.job_id)}`,
+              { headers: { 'Authorization': `Bearer ${usuarioActual.token || ''}` } }
+            );
+            const estado = await respuestaProgreso.json();
+            if (!respuestaProgreso.ok || !estado.success) {
+              throw new Error(estado.mensaje || getTranslation('sync_orders_error'));
+            }
+            actualizarPantallaProgresoSap(estado, inicioMs);
+            if (estado.status === 'complete') {
+              resultado = estado.result || {};
+              break;
+            }
+            if (estado.status === 'error') {
+              throw new Error((estado.result && estado.result.mensaje) || getTranslation('sync_orders_error'));
+            }
+          }
+        }
+
+        actualizarPantallaProgresoSap({ progress: 100, stage: getTranslation('sync_orders_progress_done') }, inicioMs);
+        await new Promise(resolve => window.setTimeout(resolve, 650));
+        return resultado;
+      } finally {
+        window.clearInterval(temporizador);
+        overlay.style.display = 'none';
+      }
+    }
+
+    async function sincronizarPedidosSap(soloPrimerLote = false) {
+      if (sincronizacionPedidosSapEnCurso) return;
+      const mensajeDiv = document.getElementById('mensajeSincronizacionSAP');
+      const syncCard = document.getElementById('syncPedidosSapCard');
+      const previewCard = document.getElementById('previewPedidosSapCard');
+      const syncExcelCard = document.getElementById('syncPedidosSapExcelCard');
+      const manualImportCard = document.getElementById('importPedidosManualCard');
+      sincronizacionPedidosSapEnCurso = true;
+      syncCard.style.opacity = '0.65';
+      syncCard.style.pointerEvents = 'none';
+      previewCard.style.opacity = '0.65';
+      previewCard.style.pointerEvents = 'none';
+      syncExcelCard.style.opacity = '0.65';
+      syncExcelCard.style.pointerEvents = 'none';
+      manualImportCard.style.opacity = '0.65';
+      manualImportCard.style.pointerEvents = 'none';
+      mensajeDiv.style.display = 'none';
+      try {
+        const resultado = await ejecutarSincronizacionSapConProgreso(soloPrimerLote
+          ? '/api/sincronizar-pedidos-sap/primer-lote/iniciar'
+          : '/api/sincronizar-pedidos-sap/iniciar', {
+          method: 'POST',
+          body: JSON.stringify({}),
+          headers: { 'Content-Type': 'application/json' }
+        }, getTranslation(soloPrimerLote ? 'sap_batch_preview_loading' : 'sync_orders_progress_title'));
+
+        if (resultado.success && resultado.preview) {
+          mostrarPrimerLoteSap(resultado);
+        } else if (resultado.success) {
+          mensajeDiv.style.backgroundColor = '#e8f5e9';
+          mensajeDiv.style.color = '#2e7d32';
+          mensajeDiv.style.borderLeft = '4px solid #2e7d32';
+          mensajeDiv.textContent = `✅ ${resultado.mensaje}`;
+        } else {
+          throw new Error(resultado.mensaje || getTranslation('sync_orders_error'));
+        }
+      } catch (error) {
+        console.error('Error sincronizando pedidos SAP:', error);
+        mensajeDiv.style.backgroundColor = '#fee';
+        mensajeDiv.style.color = '#c33';
+        mensajeDiv.style.borderLeft = '4px solid #c33';
+        mensajeDiv.textContent = `❌ ${getTranslation('sync_orders_error')}: ${error.message}`;
+      } finally {
+        sincronizacionPedidosSapEnCurso = false;
+        syncCard.style.opacity = '';
+        syncCard.style.pointerEvents = '';
+        previewCard.style.opacity = '';
+        previewCard.style.pointerEvents = '';
+        syncExcelCard.style.opacity = '';
+        syncExcelCard.style.pointerEvents = '';
+        manualImportCard.style.opacity = '';
+        manualImportCard.style.pointerEvents = '';
+      }
+    }
+
+    let primerLoteSapPendiente = null;
+
+    function mostrarPrimerLoteSap(resultado) {
+      primerLoteSapPendiente = resultado;
+      const tbody = document.getElementById('primerLoteSapFilas');
+      tbody.replaceChildren();
+      const filasPorPedido = new Map();
+      for (const fila of resultado.rows || []) {
+        if (!filasPorPedido.has(fila.sales_document)) filasPorPedido.set(fila.sales_document, []);
+        filasPorPedido.get(fila.sales_document).push(fila);
+      }
+      for (const pedido of resultado.orders || []) {
+        const tr = document.createElement('tr');
+        const valores = [
+          pedido.sales_document,
+          getTranslation(pedido.processed ? 'sap_batch_preview_confirmed' : 'sap_batch_preview_missing'),
+        ];
+        for (const valor of valores) {
+          const td = document.createElement('td');
+          td.textContent = String(valor);
+          tr.appendChild(td);
+        }
+        const celdaCaracteristicas = document.createElement('td');
+        const filas = filasPorPedido.get(pedido.sales_document) || [];
+        if (filas.length) {
+          const detalle = document.createElement('details');
+          const titulo = document.createElement('summary');
+          titulo.textContent = String(filas.length);
+          detalle.appendChild(titulo);
+          const lista = document.createElement('ul');
+          for (const fila of filas) {
+            const item = document.createElement('li');
+            item.textContent = `${fila.material} · ${fila.characteristic_name}: ${fila.characteristic_value}`;
+            lista.appendChild(item);
+          }
+          detalle.appendChild(lista);
+          celdaCaracteristicas.appendChild(detalle);
+        } else {
+          celdaCaracteristicas.textContent = '0';
+        }
+        tr.appendChild(celdaCaracteristicas);
+        tbody.appendChild(tr);
+      }
+      document.getElementById('primerLoteSapResumen').textContent =
+        `${resultado.pedidos_consultados} ${getTranslation('sap_batch_preview_consulted')}, ` +
+        `${resultado.pedidos_procesados} ${getTranslation('sap_batch_preview_processed')}, ` +
+        `${resultado.registros_preparados} ${getTranslation('sap_batch_preview_rows')}.`;
+      document.getElementById('primerLoteSapMensaje').textContent = '';
+      document.getElementById('primerLoteSapImportar').disabled = !resultado.pedidos_procesados;
+      document.getElementById('primerLoteSapCancelar').disabled = false;
+      document.getElementById('primerLoteSapModal').style.display = 'flex';
+    }
+
+    function cerrarPrimerLoteSap() {
+      document.getElementById('primerLoteSapModal').style.display = 'none';
+      primerLoteSapPendiente = null;
+    }
+
+    async function importarPrimerLoteSap() {
+      if (!primerLoteSapPendiente?.preview_job_id) return;
+      const boton = document.getElementById('primerLoteSapImportar');
+      const mensaje = document.getElementById('primerLoteSapMensaje');
+      const jobId = primerLoteSapPendiente.preview_job_id;
+      const usuarioActual = JSON.parse(localStorage.getItem('usuarioSGA') || '{}');
+      boton.disabled = true;
+      document.getElementById('primerLoteSapCancelar').disabled = true;
+      mensaje.textContent = getTranslation('sap_batch_preview_importing');
+      try {
+        const response = await fetch(`/api/sincronizar-pedidos-sap/primer-lote/${encodeURIComponent(jobId)}/importar`, {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${usuarioActual.token || ''}` }
+        });
+        const resultado = await response.json();
+        if (!response.ok || !resultado.success) throw new Error(resultado.mensaje || getTranslation('sync_orders_error'));
+        cerrarPrimerLoteSap();
+        const aviso = document.getElementById('mensajeSincronizacionSAP');
+        aviso.style.display = 'block';
+        aviso.style.backgroundColor = '#e8f5e9';
+        aviso.style.color = '#2e7d32';
+        aviso.style.borderLeft = '4px solid #2e7d32';
+        aviso.textContent = `✅ ${resultado.mensaje}`;
+      } catch (error) {
+        mensaje.textContent = `❌ ${error.message}`;
+        boton.disabled = false;
+        document.getElementById('primerLoteSapCancelar').disabled = false;
+      }
+    }
+
+    function seleccionarArchivoPedidosSap() {
+      if (sincronizacionPedidosSapEnCurso) return;
+      document.getElementById('pedidosSapExcelInput').click();
+    }
+
+    async function sincronizarPedidosSapDesdeExcel(event) {
+      const archivo = event.target.files && event.target.files[0];
+      if (!archivo || sincronizacionPedidosSapEnCurso) return;
+
+      const mensajeDiv = document.getElementById('mensajeSincronizacionSAP');
+      const syncCard = document.getElementById('syncPedidosSapCard');
+      const syncExcelCard = document.getElementById('syncPedidosSapExcelCard');
+      const manualImportCard = document.getElementById('importPedidosManualCard');
+      sincronizacionPedidosSapEnCurso = true;
+      syncCard.style.opacity = '0.65';
+      syncCard.style.pointerEvents = 'none';
+      syncExcelCard.style.opacity = '0.65';
+      syncExcelCard.style.pointerEvents = 'none';
+      manualImportCard.style.opacity = '0.65';
+      manualImportCard.style.pointerEvents = 'none';
+      mensajeDiv.style.display = 'none';
+
+      try {
+        const formulario = new FormData();
+        formulario.append('archivo', archivo);
+        const resultado = await ejecutarSincronizacionSapConProgreso('/api/sincronizar-pedidos-sap-archivo/iniciar', {
+          method: 'POST',
+          body: formulario
+        }, getTranslation('sync_orders_excel_progress_title'));
+        if (resultado.success) {
+          mensajeDiv.style.backgroundColor = '#e8f5e9';
+          mensajeDiv.style.color = '#2e7d32';
+          mensajeDiv.style.borderLeft = '4px solid #2e7d32';
+          mensajeDiv.textContent = `✅ ${resultado.mensaje}`;
+        } else {
+          throw new Error(resultado.mensaje || getTranslation('sync_orders_excel_error'));
+        }
+      } catch (error) {
+        console.error('Error sincronizando la lista de pedidos SAP:', error);
+        mensajeDiv.style.backgroundColor = '#fee';
+        mensajeDiv.style.color = '#c33';
+        mensajeDiv.style.borderLeft = '4px solid #c33';
+        mensajeDiv.textContent = `❌ ${getTranslation('sync_orders_excel_error')}: ${error.message}`;
+      } finally {
+        sincronizacionPedidosSapEnCurso = false;
+        syncCard.style.opacity = '';
+        syncCard.style.pointerEvents = '';
+        syncExcelCard.style.opacity = '';
+        syncExcelCard.style.pointerEvents = '';
+        manualImportCard.style.opacity = '';
+        manualImportCard.style.pointerEvents = '';
+        event.target.value = '';
+      }
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
       document.getElementById('importModal').addEventListener('click', (e) => {
-        if (e.target.id === 'importModal') {
-          cerrarModalImportacion();
-        }
+        if (e.target.id === 'importModal') cerrarModalImportacion();
       });
-
       document.getElementById('pedidosImportadosModal').addEventListener('click', (e) => {
         if (e.target.id === 'pedidosImportadosModal') {
           cerrarModalPedidosImportados();
         }
       });
     });
-    // ===== FIN FUNCIONES DE IMPORTACIÓN =====
+    // ===== FIN SINCRONIZACIÓN SAP DE PEDIDOS =====
 
     // ===== FUNCIONES DE EXPORTACIÓN EX =====
 

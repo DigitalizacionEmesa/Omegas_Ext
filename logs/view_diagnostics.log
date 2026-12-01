@@ -92704,3 +92704,207 @@
 2026-11-25 14:16:28 | INFO | ✓ Vista retornó 8 registros | Duración: 62.514s
 2026-11-25 14:16:28 | INFO | === FIN: GET /api/pedidos_picking ===
 
+2026-11-25 14:42:44 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-25 14:42:55 | INFO | === INICIO: GET /api/pedidos_secuenciados_c ===
+2026-11-25 14:42:55 | INFO | === INICIO: GET /api/pedidos_secuenciados_w ===
+2026-11-25 14:42:56 | INFO | DB: 0.211s | MAPEX: 0.018s
+2026-11-25 14:42:56 | INFO | ✓ Vista retornó 2 registros | Duración: 0.401s
+2026-11-25 14:42:56 | INFO | === FIN: GET /api/pedidos_secuenciados_w ===
+
+2026-11-25 14:42:56 | INFO | DB: 0.241s | MAPEX: 0.012s
+2026-11-25 14:42:56 | INFO | ✓ Vista retornó 4 registros | Duración: 0.427s
+2026-11-25 14:42:56 | INFO | === FIN: GET /api/pedidos_secuenciados_c ===
+
+2026-11-25 14:43:05 | INFO | === INICIO: GET /api/pedidos_secuenciados_c ===
+2026-11-25 14:43:05 | INFO | === INICIO: GET /api/pedidos_secuenciados_w ===
+2026-11-25 14:43:05 | INFO | ✓ Cache hit: pedidos_secuenciados_c | Registros: 4
+2026-11-25 14:43:05 | INFO | ✓ Cache hit: pedidos_secuenciados_w | Registros: 2
+2026-11-25 14:43:05 | INFO | === FIN: GET /api/pedidos_secuenciados_c ===
+
+2026-11-25 14:43:05 | INFO | === FIN: GET /api/pedidos_secuenciados_w ===
+
+2026-11-25 14:43:06 | WARNING | ⚠️ ADVERTENCIA: Vista retornó 0 registros | Duración: 21.447s
+2026-11-25 14:43:06 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-25 14:43:10 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-25 14:43:30 | INFO | ✓ Vista retornó 4 registros | Duración: 20.357s
+2026-11-25 14:43:30 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 11:50:24 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 11:50:25 | INFO | ✓ Vista retornó 42 registros | Duración: 1.006s
+2026-11-30 11:50:25 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 11:50:28 | INFO | === INICIO: GET /api/pedidos_secuenciados_c ===
+2026-11-30 11:50:28 | INFO | === INICIO: GET /api/pedidos_secuenciados_w ===
+2026-11-30 11:50:28 | INFO | DB: 0.241s | MAPEX: 0.056s
+2026-11-30 11:50:28 | INFO | ✓ Vista retornó 25 registros | Duración: 0.602s
+2026-11-30 11:50:29 | INFO | === FIN: GET /api/pedidos_secuenciados_w ===
+
+2026-11-30 11:50:29 | INFO | DB: 0.426s | MAPEX: 0.032s
+2026-11-30 11:50:29 | INFO | ✓ Vista retornó 89 registros | Duración: 0.682s
+2026-11-30 11:50:29 | INFO | === FIN: GET /api/pedidos_secuenciados_c ===
+
+2026-11-30 11:50:38 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 11:50:38 | INFO | ✓ Cache hit: pedidos_picking | Registros: 42
+2026-11-30 11:50:38 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 11:52:48 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 11:52:48 | INFO | ✓ Vista retornó 42 registros | Duración: 0.545s
+2026-11-30 11:52:48 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 11:53:03 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 11:53:04 | INFO | ✓ Vista retornó 42 registros | Duración: 0.549s
+2026-11-30 11:53:04 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:13:30 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:13:31 | INFO | ✓ Vista retornó 42 registros | Duración: 0.598s
+2026-11-30 12:13:31 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:13:46 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:13:46 | INFO | ✓ Vista retornó 42 registros | Duración: 0.493s
+2026-11-30 12:13:46 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:14:01 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:14:02 | INFO | ✓ Vista retornó 42 registros | Duración: 0.569s
+2026-11-30 12:14:02 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:14:17 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:14:18 | INFO | ✓ Vista retornó 42 registros | Duración: 0.519s
+2026-11-30 12:14:18 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:14:33 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:14:33 | INFO | ✓ Vista retornó 42 registros | Duración: 0.622s
+2026-11-30 12:14:33 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:14:48 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:14:49 | INFO | ✓ Vista retornó 42 registros | Duración: 0.715s
+2026-11-30 12:14:49 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:15:04 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:15:05 | INFO | ✓ Vista retornó 42 registros | Duración: 0.945s
+2026-11-30 12:15:05 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:15:20 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:15:20 | INFO | ✓ Vista retornó 42 registros | Duración: 0.555s
+2026-11-30 12:15:20 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:15:36 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:15:36 | INFO | ✓ Vista retornó 42 registros | Duración: 0.592s
+2026-11-30 12:15:36 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:15:51 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:15:52 | INFO | ✓ Vista retornó 42 registros | Duración: 0.742s
+2026-11-30 12:15:52 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:16:07 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:16:08 | INFO | ✓ Vista retornó 42 registros | Duración: 0.660s
+2026-11-30 12:16:08 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:16:23 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:16:23 | INFO | ✓ Vista retornó 42 registros | Duración: 0.566s
+2026-11-30 12:16:23 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:16:38 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:16:39 | INFO | ✓ Vista retornó 42 registros | Duración: 0.873s
+2026-11-30 12:16:39 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:16:54 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:16:55 | INFO | ✓ Vista retornó 42 registros | Duración: 0.522s
+2026-11-30 12:16:55 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:17:10 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:17:10 | INFO | ✓ Vista retornó 42 registros | Duración: 0.458s
+2026-11-30 12:17:10 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:17:25 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:17:26 | INFO | ✓ Vista retornó 42 registros | Duración: 0.462s
+2026-11-30 12:17:26 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:17:41 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:17:41 | INFO | ✓ Vista retornó 42 registros | Duración: 0.508s
+2026-11-30 12:17:41 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:17:56 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:17:57 | INFO | ✓ Vista retornó 42 registros | Duración: 0.475s
+2026-11-30 12:17:57 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:18:12 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:18:13 | INFO | ✓ Vista retornó 42 registros | Duración: 0.730s
+2026-11-30 12:18:13 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:18:28 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:18:28 | INFO | ✓ Vista retornó 42 registros | Duración: 0.681s
+2026-11-30 12:18:28 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:18:43 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:18:44 | INFO | ✓ Vista retornó 41 registros | Duración: 0.802s
+2026-11-30 12:18:44 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:18:59 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:19:00 | INFO | ✓ Vista retornó 41 registros | Duración: 0.626s
+2026-11-30 12:19:00 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:19:15 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:19:16 | INFO | ✓ Vista retornó 41 registros | Duración: 0.658s
+2026-11-30 12:19:16 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:27:14 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:27:15 | INFO | ✓ Vista retornó 42 registros | Duración: 0.806s
+2026-11-30 12:27:15 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-11-30 12:28:35 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-11-30 12:28:35 | INFO | ✓ Vista retornó 42 registros | Duración: 0.606s
+2026-11-30 12:28:35 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-12-01 07:48:12 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-01 07:48:13 | INFO | ✓ Vista retornó 35 registros | Duración: 0.892s
+2026-12-01 07:48:13 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-12-01 07:48:28 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-01 07:48:29 | INFO | ✓ Vista retornó 35 registros | Duración: 0.747s
+2026-12-01 07:48:29 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-12-01 07:48:44 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-01 07:48:45 | INFO | ✓ Vista retornó 35 registros | Duración: 0.638s
+2026-12-01 07:48:45 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-12-01 07:49:00 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-01 07:49:01 | INFO | ✓ Vista retornó 35 registros | Duración: 0.933s
+2026-12-01 07:49:01 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-12-01 07:49:16 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-01 07:49:17 | INFO | ✓ Vista retornó 35 registros | Duración: 0.875s
+2026-12-01 07:49:17 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-12-01 07:49:32 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-01 07:49:33 | INFO | ✓ Vista retornó 35 registros | Duración: 0.898s
+2026-12-01 07:49:33 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-12-01 07:49:48 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-01 07:49:48 | INFO | ✓ Vista retornó 35 registros | Duración: 0.535s
+2026-12-01 07:49:48 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-12-01 07:50:03 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-01 07:50:04 | INFO | ✓ Vista retornó 35 registros | Duración: 0.756s
+2026-12-01 07:50:04 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-12-01 07:50:19 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-01 07:50:20 | INFO | ✓ Vista retornó 35 registros | Duración: 0.629s
+2026-12-01 07:50:20 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-12-01 07:50:35 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-01 07:50:35 | INFO | ✓ Vista retornó 35 registros | Duración: 0.567s
+2026-12-01 07:50:35 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-12-01 07:50:50 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-01 07:50:51 | INFO | ✓ Vista retornó 35 registros | Duración: 0.615s
+2026-12-01 07:50:51 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-12-01 07:51:06 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-01 07:51:07 | INFO | ✓ Vista retornó 35 registros | Duración: 0.857s
+2026-12-01 07:51:07 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-12-01 07:51:22 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-01 07:51:23 | INFO | ✓ Vista retornó 35 registros | Duración: 0.848s
+2026-12-01 07:51:23 | INFO | === FIN: GET /api/pedidos_picking ===
+

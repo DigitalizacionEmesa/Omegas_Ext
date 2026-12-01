@@ -7,13 +7,17 @@ Ejecuta un script SQL que:
 3. Compara con datos locales
 4. Identifica problemas
 """
+import os
+from project_env import load_project_environment
+load_project_environment()
+
 
 import pyodbc
 import json
 from datetime import datetime
 
-DB_USERCZ = 'sccz'
-DB_PASSWORDCZ = 'S@vera,CZ,2024'
+DB_USERCZ = os.getenv('OMEGAS_DB_USER_CZ', '')
+DB_PASSWORDCZ = os.getenv('OMEGAS_DB_PASSWORD_CZ', '')
 
 print("=" * 80)
 print("🔍 DIAGNÓSTICO: ¿MAPEX TRAE DATOS O NO?")

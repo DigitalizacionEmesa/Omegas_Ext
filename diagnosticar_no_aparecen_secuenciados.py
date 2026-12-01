@@ -4,14 +4,18 @@ DIAGNÓSTICO: Filas de OB.PedidosSecuenciados (27/08-30/08) que NO aparecen en l
 OB.V_PedidosSummary_Secuenciados_Full (la que alimenta Sequenced_Omegas / OB_C / OB_W).
 Clasifica el motivo de cada fila y muestra la definición de la vista para ver sus filtros.
 """
+import os
+from project_env import load_project_environment
+load_project_environment()
+
 import sys
 import json
 from collections import defaultdict, Counter
 
 import pyodbc
 
-DB_USERCZ = 'sccz'
-DB_PASSWORDCZ = 'S@vera,CZ,2024'
+DB_USERCZ = os.getenv('OMEGAS_DB_USER_CZ', '')
+DB_PASSWORDCZ = os.getenv('OMEGAS_DB_PASSWORD_CZ', '')
 
 DESDE = sys.argv[1] if len(sys.argv) > 1 else '2026-08-27'
 HASTA = sys.argv[2] if len(sys.argv) > 2 else '2026-08-30'

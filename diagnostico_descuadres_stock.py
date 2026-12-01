@@ -3,6 +3,10 @@
 DIAGNÓSTICO: Análisis detallado de cada omega con descuadre de stock App vs SAP
 Muestra producción total, consumos totales, stock calculado y stock SAP.
 """
+import os
+from project_env import load_project_environment
+load_project_environment()
+
 
 import pyodbc
 import json
@@ -38,8 +42,8 @@ DESCUADRES = [
     ("S0PFA6225985", 0, 21),
 ]
 
-DB_USERCZ = 'sccz'
-DB_PASSWORDCZ = 'S@vera,CZ,2024'
+DB_USERCZ = os.getenv('OMEGAS_DB_USER_CZ', '')
+DB_PASSWORDCZ = os.getenv('OMEGAS_DB_PASSWORD_CZ', '')
 
 with open('db_connection_config.json', 'r') as f:
     config = json.load(f)

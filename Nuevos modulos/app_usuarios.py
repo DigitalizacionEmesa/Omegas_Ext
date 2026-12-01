@@ -6,6 +6,12 @@ Autor: Sistema EMESA
 Fecha: 2025
 Descripción: API Flask para gestión de usuarios con contraseñas encriptadas (Werkzeug/Scrypt)
 """
+import sys as _project_sys
+from pathlib import Path as _ProjectPath
+_project_sys.path.insert(0, str(_ProjectPath(__file__).resolve().parents[1]))
+from project_env import load_project_environment
+load_project_environment()
+
 
 from flask import Flask, request, jsonify, send_from_directory, redirect
 from flask_cors import CORS
@@ -34,8 +40,8 @@ app = Flask(
 CORS(app, supports_credentials=True, resources={r"/*": {"origins": "*"}}, methods=["GET", "POST", "PUT", "OPTIONS"], allow_headers=["Content-Type"])
 
 # Credenciales de base de datos CZ
-DB_USERCZ = 'sccz'
-DB_PASSWORDCZ = 'S@vera,CZ,2024'
+DB_USERCZ = os.getenv('OMEGAS_DB_USER_CZ', '')
+DB_PASSWORDCZ = os.getenv('OMEGAS_DB_PASSWORD_CZ', '')
 
 print(f"📁 Templates: {RUTA_PANTALLAS}")
 print(f"📁 Static: {RUTA_ASSETS}")

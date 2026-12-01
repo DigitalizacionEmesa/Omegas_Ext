@@ -3,6 +3,10 @@
 Resumen compacto: ¿dónde aparecen los 5 pedidos? + análisis agregado de las 228 filas
 secuenciadas del 27-30/08 (cuántas están en la vista que alimenta las pantallas).
 """
+import os
+from project_env import load_project_environment
+load_project_environment()
+
 import sys
 import functools
 import builtins
@@ -11,8 +15,8 @@ import pyodbc
 
 print = functools.partial(builtins.print, flush=True)
 
-DB_USERCZ = 'sccz'
-DB_PASSWORDCZ = 'S@vera,CZ,2024'
+DB_USERCZ = os.getenv('OMEGAS_DB_USER_CZ', '')
+DB_PASSWORDCZ = os.getenv('OMEGAS_DB_PASSWORD_CZ', '')
 PEDIDOS = [p.strip() for p in (sys.argv[1:] or ['42447', '42460', '42626', '42633', '42628'])]
 DESDE = '2026-08-27'
 HASTA = '2026-08-30'
