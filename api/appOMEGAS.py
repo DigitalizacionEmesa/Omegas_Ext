@@ -66,8 +66,41 @@ else:
     BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     APP_DIR = BASE_DIR
 
-if load_dotenv is not None:
-    load_dotenv(os.path.join(APP_DIR, '.env'))
+def _cargar_dotenv_aplicacion():
+    """Carga configuración externa desde la carpeta del ejecutable o el proyecto.
+
+    En PyInstaller APP_DIR apunta a dist\\appOMEGAS, mientras que el .env de
+    despliegue suele estar en la raíz del proyecto (dos niveles por encima).
+    Se recorren esas ubicaciones desde la más específica y sin sobrescribir
+    variables que ya haya definido el proceso.
+    """
+    if load_dotenv is None:
+        logging.warning('[CONFIG] python-dotenv no está disponible; se usarán variables del proceso.')
+        return
+
+    directorios = [APP_DIR]
+    if getattr(sys, 'frozen', False):
+        actual = APP_DIR
+        for _ in range(2):
+            actual = os.path.dirname(actual)
+            if actual:
+                directorios.append(actual)
+    directorios.append(BASE_DIR)
+
+    cargados = set()
+    for directorio in directorios:
+        ruta_env = os.path.abspath(os.path.join(directorio, '.env'))
+        if ruta_env in cargados or not os.path.isfile(ruta_env):
+            continue
+        cargados.add(ruta_env)
+        load_dotenv(ruta_env, override=False)
+        logging.info('[CONFIG] Configuración de entorno cargada desde %s', ruta_env)
+
+    if not cargados:
+        logging.warning('[CONFIG] No se encontró .env junto al ejecutable ni en la raíz del proyecto.')
+
+
+_cargar_dotenv_aplicacion()
 
 # Todas las credenciales se leen del .env local o del entorno del proceso.
 DB_USER = os.getenv('OMEGAS_DB_USER', '').strip()
@@ -4990,7 +5023,7 @@ def get_all_omegas():
     try:
         with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
             if conn is None:
-                return jsonify({"error": "No se pudo conectar a la base de datos Digitalizacion"}), 500
+                return jsonify({"error": "No se pudo conectar a DataLakeSCCZ"}), 500
             cursor = conn.cursor()
             query = "SELECT OmegaID, Assy, Beam, IF1, IF2, [W/C], ExtenderVariable, OmegaType FROM OB.Omegas ORDER BY Assy;"
             cursor.execute(query)
@@ -5151,7 +5184,7 @@ def get_all_clinching_master_rows():
     try:
         with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
             if conn is None:
-                return jsonify({'error': 'No se pudo conectar a la base de datos Digitalizacion'}), 500
+                return jsonify({'error': 'No se pudo conectar a DataLakeSCCZ'}), 500
 
             cursor = conn.cursor()
             cursor.execute(
@@ -5302,7 +5335,7 @@ def get_summary_omegas():
     try:
         with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
             if conn is None:
-                return jsonify({"error": "No se pudo conectar a la base de datos Digitalizacion"}), 500
+                return jsonify({"error": "No se pudo conectar a DataLakeSCCZ"}), 500
 
             cursor = conn.cursor()
             cursor.execute("SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;")
