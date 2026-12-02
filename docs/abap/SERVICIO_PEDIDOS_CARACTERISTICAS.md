@@ -11,7 +11,7 @@ Ambas opciones comparten la consulta, validación y persistencia de característ
 
 El botón de archivo envía `multipart/form-data` al endpoint Omegas `/api/sincronizar-pedidos-sap-archivo`, en el campo `archivo`. Se admiten `.xlsx` y `.csv`; la cabecera del pedido puede ser `Doc.vtas`, `Sales document`, `Pedido`, `NumeroPedido` o `VBELN`. Si no reconoce una cabecera, toma los valores de la primera columna. Los duplicados se eliminan antes de consultar SAP.
 
-El backend envía lotes de hasta 20 pedidos y espera hasta 120 segundos por respuesta. Cada lote se consulta completamente antes de iniciar la transacción SQL. Si SAP falla o devuelve una respuesta incompleta/incorrecta, no se modifica la tabla. Para los pedidos que SAP confirma como existentes, la transacción sustituye sus filas anteriores por la respuesta nueva, de modo que características que hayan desaparecido o cambiado no queden obsoletas.
+El backend envía todos los pedidos activos en una única petición a SAP y no impone un timeout HTTP. La respuesta completa se valida antes de iniciar la transacción SQL. Si SAP falla o devuelve una respuesta incompleta/incorrecta, no se modifica la tabla. Para los pedidos que SAP confirma como existentes, la transacción sustituye sus filas anteriores por la respuesta nueva, de modo que características que hayan desaparecido o cambiado no queden obsoletas.
 
 No se modifica el reporte `ZSDR_ORDCHAR`. El nuevo endpoint lee `VBAK`/`VBAP` por los `VBELN` recibidos y usa `VC_I_GET_CONFIGURATION`, como el reporte existente. El resultado tiene solo estas cuatro columnas: pedido, material, nombre de característica y valor.
 
@@ -31,7 +31,7 @@ La validación se aplica tanto en el handler ABAP como en el backend Omegas.
 - Nodo ICF que has creado en PRE bajo `bc`: `/sap/bc/ZZWS_ORDER_CHAR`
 - Content-Type: `application/json`
 - Autenticación: la configurada para el nodo ICF; Omegas envía Basic Auth si el perfil activo tiene usuario y contraseña.
-- Máximo: 20 pedidos por petición.
+- Sin división en lotes: todos los pedidos activos van en una sola petición.
 
 Petición:
 
@@ -127,7 +127,7 @@ La selección se guarda en `.env`, que no se versiona:
 - `SAP_ORDER_CHARS_QUA_URL` y `SAP_ORDER_CHARS_QUA_CLIENT` configuran QUA. QUA (SID `QAS`) usa `http://emesapquaapp.intranet.sgemesa.com:8000/sap/bc/zzws_order_char` y el mandante `100`, distintos del host de PRD.
 - `SAP_ORDER_CHARS_USER` y `SAP_ORDER_CHARS_PASSWORD` contienen las credenciales comunes; se pueden sobrescribir con variables específicas de PRE, PRD o QUA.
 
-`SAP_ORDER_CHARS_PROFILE=PRE` permite probar el sistema PRE de forma explícita. Para volver a la selección QUA/PRD se deja `SAP_ORDER_CHARS_PROFILE` vacío. El cliente se envía como parámetro `sap-client`; el timeout es de 60 segundos por lote. Las credenciales se cargan desde `.env`; no deben añadirse a Git. El cambio de selector requiere reiniciar el backend.
+`SAP_ORDER_CHARS_PROFILE=PRE` permite probar el sistema PRE de forma explícita. Para volver a la selección QUA/PRD se deja `SAP_ORDER_CHARS_PROFILE` vacío. El cliente se envía como parámetro `sap-client`. La sincronización completa envía todos los pedidos activos en una única petición sin timeout HTTP. Las credenciales se cargan desde `.env`; no deben añadirse a Git. El cambio de selector requiere reiniciar el backend.
 
 PRE y QUA permiten consultar SAP e importar las características recibidas en `OB.pedidos_exportados`; QUA sirve para validar el flujo completo. El modo `SAP_ORDER_CHARS_TEST_MODE=1` junto con `SAP_ORDER_CHARS_TEST_DRY_RUN=1` bloquea las escrituras. La selección QUA/PRD sigue controlada por `SAP_ORDER_CHARS_USE_QUA`; cambiar a `0` apunta las consultas a PRD. Si falta `SAP_ORDER_CHARS_QUA_URL`, QUA falla con un error de configuración y no usa la URL de PRD como alternativa.
 
@@ -136,6 +136,6 @@ La importación automática usa una hora de inicio local y un intervalo entero d
 ## Límites de verificación
 
 - El servicio PRE respondió HTTP 200 en una prueba anterior con 20 pedidos (173 características); el 30-11-2026 devolvió HTTP 500 incluso para un pedido. Ninguna de estas pruebas escribió en SQL.
-- La URL de PRD usada temporalmente para QUA devolvió HTTP 404 el 30-11-2026. La IP de aplicación QAS indicada en SAP GUI aceptaba TCP/8000, pero devolvía HTTP 503 desde ICM. El 02-12-2026 se configuró la URL proporcionada para QUA y respondió HTTP 200: 5 pedidos/42 características y 101 pedidos/904 características, en ambos casos sin escritura SQL. El lote de 100 tardó 53,59 s frente al timeout de 60 s; conviene revisar ese margen antes de sincronizar todos los pedidos.
+- La URL de PRD usada temporalmente para QUA devolvió HTTP 404 el 30-11-2026. La IP de aplicación QAS indicada en SAP GUI aceptaba TCP/8000, pero devolvía HTTP 503 desde ICM. El 02-12-2026 se configuró la URL proporcionada para QUA y respondió HTTP 200: 5 pedidos/42 características y 101 pedidos/904 características, en ambos casos sin escritura SQL. Como una petición de 100 pedidos tardó 53,59 s, la sincronización ahora envía todos los pedidos activos en una petición sin timeout HTTP; ese flujo completo aún necesita verificación real en QUA.
 - La petición masiva anterior agotó el timeout de 60 segundos de SAP. La lista desde Excel permite consultar solo los pedidos necesarios.
 - La URL, mandante, autenticación y autorizaciones deben seguir validadas desde el servidor Omegas. `NumeroPedido` se convierte mediante ALPHA en ABAP para buscar `VBAK-VBELN`; la equivalencia se debe confirmar con pedidos reales representativos.

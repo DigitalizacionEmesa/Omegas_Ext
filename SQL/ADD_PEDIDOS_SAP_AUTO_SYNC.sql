@@ -30,6 +30,10 @@ BEGIN
         last_finished_at DATETIME2(0) NULL,
         last_status NVARCHAR(20) NULL,
         last_message NVARCHAR(1000) NULL,
+        last_progress TINYINT NULL,
+        last_stage NVARCHAR(300) NULL,
+        last_total_orders INT NULL,
+        last_remaining_orders INT NULL,
         CONSTRAINT CK_PedidosSapSyncConfig_SingleRow CHECK (id = 1)
     );
 END;
@@ -40,6 +44,18 @@ IF COL_LENGTH(N'OB.PedidosSapSyncConfig', N'intervalo_horas') IS NULL
 
 IF COL_LENGTH(N'OB.PedidosSapSyncConfig', N'last_attempt_slot') IS NULL
     ALTER TABLE OB.PedidosSapSyncConfig ADD last_attempt_slot DATETIME2(0) NULL;
+
+IF COL_LENGTH(N'OB.PedidosSapSyncConfig', N'last_progress') IS NULL
+    ALTER TABLE OB.PedidosSapSyncConfig ADD last_progress TINYINT NULL;
+
+IF COL_LENGTH(N'OB.PedidosSapSyncConfig', N'last_stage') IS NULL
+    ALTER TABLE OB.PedidosSapSyncConfig ADD last_stage NVARCHAR(300) NULL;
+
+IF COL_LENGTH(N'OB.PedidosSapSyncConfig', N'last_total_orders') IS NULL
+    ALTER TABLE OB.PedidosSapSyncConfig ADD last_total_orders INT NULL;
+
+IF COL_LENGTH(N'OB.PedidosSapSyncConfig', N'last_remaining_orders') IS NULL
+    ALTER TABLE OB.PedidosSapSyncConfig ADD last_remaining_orders INT NULL;
 
 IF NOT EXISTS (SELECT 1 FROM OB.PedidosSapSyncConfig WHERE id = 1)
     INSERT INTO OB.PedidosSapSyncConfig (id, enabled, hora) VALUES (1, 0, '02:00');

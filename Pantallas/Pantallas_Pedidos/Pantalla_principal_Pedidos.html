@@ -181,6 +181,20 @@
       font-size: 14px;
     }
 
+    .auto-sync-progress-spinner {
+      display: inline-block;
+      width: 13px;
+      height: 13px;
+      margin-right: 7px;
+      border: 2px solid #c8d8e8;
+      border-top-color: #2583d8;
+      border-radius: 50%;
+      vertical-align: -2px;
+      animation: auto-sync-spin 0.8s linear infinite;
+    }
+
+    @keyframes auto-sync-spin { to { transform: rotate(360deg); } }
+
     @media (prefers-reduced-motion: reduce) {
       .sap-sync-progress-fill { transition: none; }
     }
@@ -366,7 +380,7 @@
       <div class="card-title" style="text-align: center; width: 100%;" data-translate-key="auto_sync_orders_card">IMPORTACIÓN AUTOMÁTICA SAP</div>
     </div>
     <div class="card" id="previewPedidosSapCard" onclick="sincronizarPedidosSap(true)" style="display: none; align-items: center; justify-content: center; cursor:pointer;">
-      <div class="card-title" style="text-align: center; width: 100%;" data-translate-key="sap_batch_preview_card">REVISAR PRIMER LOTE SAP</div>
+      <div class="card-title" style="text-align: center; width: 100%;" data-translate-key="sap_batch_preview_card">REVISAR MUESTRA SAP</div>
     </div>
     <div class="card" id="syncPedidosSapExcelCard" onclick="seleccionarArchivoPedidosSap()" style="display: none; flex-direction: column; align-items: center; justify-content: center; cursor:pointer; text-align: center;">
       <div class="card-title" style="width: 100%;" data-translate-key="sync_orders_excel_card">SINCRONIZAR PEDIDOS DESDE EXCEL</div>
@@ -389,7 +403,7 @@
   <div id="configuracionSapAutomaticaModal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 1000; justify-content: center; align-items: center; padding: 20px;">
     <div style="background: white; border-radius: 8px; padding: 28px; width: min(480px, 100%); max-height: 90vh; overflow-y: auto;">
       <h2 data-translate-key="auto_sync_orders_title">Importación automática desde SAP</h2>
-      <p data-translate-key="auto_sync_orders_explanation">Se consultan los pedidos activos de Omegas en SAP desde la hora indicada y se repite el intervalo elegido durante el día. Cada petición contiene como máximo 20 pedidos.</p>
+      <p data-translate-key="auto_sync_orders_explanation">Se consultan todos los pedidos activos en una única petición a SAP desde la hora indicada y se repite el intervalo elegido durante el día.</p>
       <label style="display:block; margin-bottom: 14px;"><input id="autoSyncSapEnabled" type="checkbox"> <span data-translate-key="auto_sync_orders_enabled">Activar sincronización automática</span></label>
       <label for="autoSyncSapTime" data-translate-key="auto_sync_orders_time">Hora de inicio diaria</label>
       <input id="autoSyncSapTime" type="time" value="02:00" style="display:block; margin: 8px 0 16px; padding: 8px;">
@@ -398,6 +412,19 @@
       <label for="autoSyncSapPassword" data-translate-key="auto_sync_orders_password">Confirma tu contraseña</label>
       <input id="autoSyncSapPassword" type="password" autocomplete="current-password" style="display:block; margin: 8px 0 16px; padding: 8px; width: 100%; box-sizing: border-box;">
       <p id="autoSyncSapLastRun" style="color:#4d6581;"></p>
+      <div id="autoSyncSapProgressPanel" style="display:none; margin: 14px 0; padding: 14px; border: 1px solid #dbe5f0; border-radius: 8px; background:#f7fbff;">
+        <p aria-live="polite" style="margin:0 0 10px; color:#26415f; line-height:1.45;">
+          <span id="autoSyncSapProgressSpinner" class="auto-sync-progress-spinner" style="display:none;"></span>
+          <span id="autoSyncSapProgressStage"></span>
+        </p>
+        <div style="height:10px; overflow:hidden; border-radius:99px; background:#e7edf5;">
+          <div id="autoSyncSapProgressBar" style="width:0; height:100%; border-radius:inherit; background:linear-gradient(90deg,#2583d8,#34a5e5); transition:width .4s ease;"></div>
+        </div>
+        <div style="display:flex; justify-content:space-between; gap:12px; margin-top:9px; color:#33506f; font-size:13px;">
+          <span id="autoSyncSapProgressRemaining"></span>
+          <span><span data-translate-key="auto_sync_orders_elapsed">Transcurrido</span>: <span id="autoSyncSapProgressElapsed">0 s</span></span>
+        </div>
+      </div>
       <p id="autoSyncSapMessage" role="status" aria-live="polite"></p>
       <div style="display:flex; justify-content:flex-end; gap:10px;">
         <button type="button" class="import-action-btn secondary" onclick="cerrarConfiguracionSapAutomatica()" data-translate-key="sap_settings_cancel">Cancelar</button>
@@ -495,7 +522,7 @@
 
   <div id="primerLoteSapModal" class="sap-sync-progress-overlay" role="dialog" aria-modal="true" aria-labelledby="primerLoteSapTitulo">
     <div class="sap-sync-progress-card sap-batch-preview-card">
-      <h2 id="primerLoteSapTitulo" data-translate-key="sap_batch_preview_title">Primer lote de pedidos SAP</h2>
+      <h2 id="primerLoteSapTitulo" data-translate-key="sap_batch_preview_title">Muestra de pedidos SAP</h2>
       <p id="primerLoteSapResumen" role="status" aria-live="polite"></p>
       <p data-translate-key="sap_batch_preview_note">Se importarán únicamente los pedidos confirmados por SAP. Los pedidos con 0 características sustituirán sus datos anteriores por una lista vacía.</p>
       <div class="sap-batch-preview-list">
@@ -511,7 +538,7 @@
       <div id="primerLoteSapMensaje" role="status" aria-live="polite"></div>
       <div class="sap-batch-preview-actions">
         <button type="button" id="primerLoteSapCancelar" class="import-action-btn secondary" onclick="cerrarPrimerLoteSap()" data-translate-key="sap_settings_cancel">Cancelar</button>
-        <button type="button" id="primerLoteSapImportar" class="import-action-btn success" onclick="importarPrimerLoteSap()" data-translate-key="sap_batch_preview_import">Importar este lote</button>
+        <button type="button" id="primerLoteSapImportar" class="import-action-btn success" onclick="importarPrimerLoteSap()" data-translate-key="sap_batch_preview_import">Importar muestra</button>
       </div>
     </div>
   </div>
@@ -619,6 +646,73 @@
     // ===== SINCRONIZACIÓN SAP DE PEDIDOS =====
     let pedidosImportadosRows = [];
     let sincronizacionPedidosSapEnCurso = false;
+    let autoSyncSapPollTimer = null;
+    let autoSyncSapElapsedTimer = null;
+    let autoSyncSapLastAttemptAt = null;
+    let autoSyncSapIsRunning = false;
+
+    function actualizarVistaProgresoAutoSap(config) {
+      const estado = config.last_status || '';
+      const enCurso = estado === 'RUNNING';
+      autoSyncSapIsRunning = enCurso;
+      const progreso = Math.max(0, Math.min(100, Number(config.last_progress) || 0));
+      const panel = document.getElementById('autoSyncSapProgressPanel');
+      const stage = document.getElementById('autoSyncSapProgressStage');
+      const spinner = document.getElementById('autoSyncSapProgressSpinner');
+      const barra = document.getElementById('autoSyncSapProgressBar');
+      const restantes = document.getElementById('autoSyncSapProgressRemaining');
+      const elapsed = document.getElementById('autoSyncSapProgressElapsed');
+      const lastRun = document.getElementById('autoSyncSapLastRun');
+
+      autoSyncSapLastAttemptAt = config.last_attempt_at || null;
+      lastRun.textContent = config.last_attempt_at
+        ? `${getTranslation('auto_sync_orders_last_run')}: ${new Date(config.last_attempt_at).toLocaleString()} · ${estado} · ${config.last_message || ''}`
+        : getTranslation('auto_sync_orders_never_run');
+
+      const tieneProgreso = config.last_attempt_at && config.last_progress !== null && config.last_progress !== undefined;
+      panel.style.display = tieneProgreso ? 'block' : 'none';
+      if (!tieneProgreso) return;
+
+      stage.textContent = config.last_stage || '';
+      spinner.style.display = enCurso ? 'inline-block' : 'none';
+      barra.style.width = `${progreso}%`;
+      barra.parentElement.setAttribute('role', 'progressbar');
+      barra.parentElement.setAttribute('aria-valuemin', '0');
+      barra.parentElement.setAttribute('aria-valuemax', '100');
+      barra.parentElement.setAttribute('aria-valuenow', String(progreso));
+      restantes.textContent = config.last_remaining_orders !== null && config.last_remaining_orders !== undefined
+        ? `${getTranslation('auto_sync_orders_remaining')}: ${config.last_remaining_orders}${config.last_total_orders !== null && config.last_total_orders !== undefined ? ` / ${config.last_total_orders}` : ''}`
+        : `${getTranslation('auto_sync_orders_remaining')}: —`;
+
+      const inicioMs = autoSyncSapLastAttemptAt ? new Date(autoSyncSapLastAttemptAt).getTime() : NaN;
+      const finMs = !enCurso && config.last_finished_at
+        ? new Date(config.last_finished_at).getTime()
+        : Date.now();
+      elapsed.textContent = Number.isFinite(inicioMs)
+        ? formatoDuracionSincronizacion((finMs - inicioMs) / 1000)
+        : '—';
+    }
+
+    async function refrescarEstadoAutoSyncSap() {
+      try {
+        const response = await fetch('/api/pedidos-sap/configuracion-automatica', { cache: 'no-store' });
+        const config = await response.json();
+        if (response.ok && config.success) actualizarVistaProgresoAutoSap(config);
+      } catch (error) {
+        console.warn('No se pudo actualizar el progreso de la sincronización SAP.', error);
+      }
+    }
+
+    function iniciarSeguimientoAutoSyncSap() {
+      if (!autoSyncSapPollTimer) autoSyncSapPollTimer = window.setInterval(refrescarEstadoAutoSyncSap, 3000);
+      if (!autoSyncSapElapsedTimer) autoSyncSapElapsedTimer = window.setInterval(() => {
+        const elapsed = document.getElementById('autoSyncSapProgressElapsed');
+        const inicioMs = autoSyncSapLastAttemptAt ? new Date(autoSyncSapLastAttemptAt).getTime() : NaN;
+        if (elapsed && autoSyncSapIsRunning && Number.isFinite(inicioMs)) {
+          elapsed.textContent = formatoDuracionSincronizacion((Date.now() - inicioMs) / 1000);
+        }
+      }, 1000);
+    }
 
     async function abrirConfiguracionSapAutomatica() {
       const modal = document.getElementById('configuracionSapAutomaticaModal');
@@ -633,9 +727,8 @@
         document.getElementById('autoSyncSapEnabled').checked = config.enabled;
         document.getElementById('autoSyncSapTime').value = config.time || '02:00';
         document.getElementById('autoSyncSapInterval').value = config.interval_hours || 6;
-        document.getElementById('autoSyncSapLastRun').textContent = config.last_attempt_at
-          ? `${getTranslation('auto_sync_orders_last_run')}: ${new Date(config.last_attempt_at).toLocaleString()} · ${config.last_status || ''} · ${config.last_message || ''}`
-          : getTranslation('auto_sync_orders_never_run');
+        actualizarVistaProgresoAutoSap(config);
+        iniciarSeguimientoAutoSyncSap();
         mensaje.textContent = '';
       } catch (error) {
         mensaje.textContent = error.message;
@@ -645,6 +738,10 @@
     function cerrarConfiguracionSapAutomatica() {
       document.getElementById('configuracionSapAutomaticaModal').style.display = 'none';
       document.getElementById('autoSyncSapPassword').value = '';
+      if (autoSyncSapPollTimer) window.clearInterval(autoSyncSapPollTimer);
+      if (autoSyncSapElapsedTimer) window.clearInterval(autoSyncSapElapsedTimer);
+      autoSyncSapPollTimer = null;
+      autoSyncSapElapsedTimer = null;
     }
 
     async function guardarConfiguracionSapAutomatica() {
@@ -666,6 +763,7 @@
         });
         const result = await response.json();
         if (!response.ok || !result.success) throw new Error(result.mensaje || getTranslation('auto_sync_orders_error'));
+        actualizarVistaProgresoAutoSap(result);
         mensaje.textContent = getTranslation('auto_sync_orders_saved');
       } catch (error) {
         mensaje.textContent = error.message;
