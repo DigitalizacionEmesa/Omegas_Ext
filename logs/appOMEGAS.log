@@ -111132,3 +111132,67 @@ requests.exceptions.ReadTimeout: HTTPConnectionPool(host='emesapquaapp.intranet.
 2026-12-02 15:28:42 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 11/11 a SAP (1 pedidos; 101-101 de 101).
 2026-12-02 15:28:42 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 11/11 en 0.00 s (HTTP 200).
 2026-12-02 15:28:42 - root - INFO - [SYNC-PEDIDOS-SAP] Prueba completada sin escritura SQL: 101 pedidos procesados, 101 características válidas preparadas.
+2026-12-02 16:06:06 - root - INFO - [CONFIG] BASE_DIR: C:\Proyectos\Desarrollo_Omegas - copia
+2026-12-02 16:06:06 - root - INFO - [CONFIG] APP_DIR: C:\Proyectos\Desarrollo_Omegas - copia
+2026-12-02 16:06:06 - root - INFO - [CONFIG] DB_CONNECTION_CONFIG_FILE: C:\Proyectos\Desarrollo_Omegas - copia\db_connection_config.json
+2026-12-02 16:06:06 - root - INFO - [CONFIG] RUTA_ASSETS: C:\Proyectos\Desarrollo_Omegas - copia\assets -> Existe: True
+2026-12-02 16:06:06 - root - INFO - [CONFIG] RUTA_IMAGENES: C:\Proyectos\Desarrollo_Omegas - copia\IMAGENES -> Existe: True
+2026-12-02 16:06:06 - root - INFO - [CONFIG] RUTA_TRADUCCIONES: C:\Proyectos\Desarrollo_Omegas - copia\translations -> Existe: True
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-QUA: lote 1/1 a SAP (1 pedidos; 1-1 de 1).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 1/1 en 0.00 s (HTTP 200).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] Sincronización completada (test-QUA): 1 pedidos procesados, 1 filas guardadas en 1 grupos.
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 1/11 a SAP (10 pedidos; 1-10 de 101).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 1/11 en 0.00 s (HTTP 200).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 2/11 a SAP (10 pedidos; 11-20 de 101).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 2/11 en 0.00 s (HTTP 200).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 3/11 a SAP (10 pedidos; 21-30 de 101).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 3/11 en 0.00 s (HTTP 200).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 4/11 a SAP (10 pedidos; 31-40 de 101).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 4/11 en 0.00 s (HTTP 200).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 5/11 a SAP (10 pedidos; 41-50 de 101).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 5/11 en 0.00 s (HTTP 200).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 6/11 a SAP (10 pedidos; 51-60 de 101).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 6/11 en 0.00 s (HTTP 200).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 7/11 a SAP (10 pedidos; 61-70 de 101).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 7/11 en 0.00 s (HTTP 200).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 8/11 a SAP (10 pedidos; 71-80 de 101).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 8/11 en 0.00 s (HTTP 200).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 9/11 a SAP (10 pedidos; 81-90 de 101).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 9/11 en 0.00 s (HTTP 200).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 10/11 a SAP (10 pedidos; 91-100 de 101).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 10/11 en 0.00 s (HTTP 200).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 11/11 a SAP (1 pedidos; 101-101 de 101).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 11/11 en 0.00 s (HTTP 200).
+2026-12-02 16:06:07 - root - INFO - [SYNC-PEDIDOS-SAP] Prueba completada sin escritura SQL: 101 pedidos procesados, 101 características válidas preparadas.
+2026-12-02 16:08:08 - root - INFO - [CONFIG] BASE_DIR: C:\Proyectos\Desarrollo_Omegas - copia
+2026-12-02 16:08:08 - root - INFO - [CONFIG] APP_DIR: C:\Proyectos\Desarrollo_Omegas - copia
+2026-12-02 16:08:08 - root - INFO - [CONFIG] DB_CONNECTION_CONFIG_FILE: C:\Proyectos\Desarrollo_Omegas - copia\db_connection_config.json
+2026-12-02 16:08:08 - root - INFO - [CONFIG] RUTA_ASSETS: C:\Proyectos\Desarrollo_Omegas - copia\assets -> Existe: True
+2026-12-02 16:08:08 - root - INFO - [CONFIG] RUTA_IMAGENES: C:\Proyectos\Desarrollo_Omegas - copia\IMAGENES -> Existe: True
+2026-12-02 16:08:08 - root - INFO - [CONFIG] RUTA_TRADUCCIONES: C:\Proyectos\Desarrollo_Omegas - copia\translations -> Existe: True
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-QUA: lote 1/1 a SAP (1 pedidos; 1-1 de 1).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 1/1 en 0.00 s (HTTP 200).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] Sincronización completada (test-QUA): 1 pedidos procesados, 1 filas guardadas en 1 grupos.
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 1/11 a SAP (10 pedidos; 1-10 de 101).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 1/11 en 0.00 s (HTTP 200).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 2/11 a SAP (10 pedidos; 11-20 de 101).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 2/11 en 0.00 s (HTTP 200).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 3/11 a SAP (10 pedidos; 21-30 de 101).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 3/11 en 0.00 s (HTTP 200).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 4/11 a SAP (10 pedidos; 31-40 de 101).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 4/11 en 0.00 s (HTTP 200).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 5/11 a SAP (10 pedidos; 41-50 de 101).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 5/11 en 0.00 s (HTTP 200).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 6/11 a SAP (10 pedidos; 51-60 de 101).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 6/11 en 0.00 s (HTTP 200).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 7/11 a SAP (10 pedidos; 61-70 de 101).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 7/11 en 0.00 s (HTTP 200).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 8/11 a SAP (10 pedidos; 71-80 de 101).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 8/11 en 0.00 s (HTTP 200).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 9/11 a SAP (10 pedidos; 81-90 de 101).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 9/11 en 0.00 s (HTTP 200).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 10/11 a SAP (10 pedidos; 91-100 de 101).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 10/11 en 0.00 s (HTTP 200).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] Origen test-sin-escritura: lote 11/11 a SAP (1 pedidos; 101-101 de 101).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] SAP respondió al lote 11/11 en 0.00 s (HTTP 200).
+2026-12-02 16:08:08 - root - INFO - [SYNC-PEDIDOS-SAP] Prueba completada sin escritura SQL: 101 pedidos procesados, 101 características válidas preparadas.

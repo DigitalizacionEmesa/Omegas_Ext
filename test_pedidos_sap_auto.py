@@ -19,6 +19,9 @@ class FakeCursor:
     def fetchone(self):
         return self.row
 
+    def fetchall(self):
+        return []
+
 
 class FakeConnection:
     def __init__(self, cursor):
@@ -78,12 +81,21 @@ class PedidosSapAutoTests(unittest.TestCase):
              patch.object(orders.time, 'sleep', side_effect=StopIteration):
             with self.assertRaises(StopIteration):
                 orders.auto_sync_pedidos_sap_loop()
-        load.assert_called_once()
+        load.assert_called_once_with(solo_nuevos=True)
         sync.assert_called_once()
         self.assertEqual(sync.call_args.args, (['1', '2'], 'automática'))
         self.assertIn('progress_callback', sync.call_args.kwargs)
         self.assertTrue(any('last_attempt_date' in sql for sql, _ in cursor.statements))
         self.assertEqual(cursor.statements[-1][1][0], 'SUCCESS')
+
+    def test_incremental_loader_skips_orders_already_saved_in_database(self):
+        cursor = FakeCursor()
+        with patch.object(orders, 'ConexionODBCCZ', return_value=FakeConnection(cursor)):
+            self.assertEqual(orders._cargar_pedidos_activos_para_sap(solo_nuevos=True), [])
+        sql = cursor.statements[0][0]
+        self.assertIn('NOT EXISTS', sql)
+        self.assertIn('OB.pedidos_exportados', sql)
+        self.assertIn('TRY_CONVERT(BIGINT', sql)
 
     def test_sap_dry_run_splits_101_orders_without_sql_write(self):
         batch_sizes = []

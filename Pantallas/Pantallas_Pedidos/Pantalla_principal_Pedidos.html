@@ -651,6 +651,103 @@
     let autoSyncSapLastAttemptAt = null;
     let autoSyncSapIsRunning = false;
 
+    function traducirEstadoAutoSyncSap(estado) {
+      const claves = {
+        RUNNING: 'auto_sync_status_running',
+        SUCCESS: 'auto_sync_status_success',
+        ERROR: 'auto_sync_status_error',
+        CANCELLED: 'auto_sync_status_cancelled'
+      };
+      return claves[estado] ? getTranslation(claves[estado]) : estado;
+    }
+
+    function traducirMensajeAutoSyncSap(mensaje) {
+      if (!mensaje) return '';
+      const completada = mensaje.match(/^Sincronización completada: (\d+) características guardadas para (\d+) de (\d+) pedidos de automática en grupos de hasta (\d+)\.$/);
+      if (completada) {
+        return interpolarTraduccionAutoSync('auto_sync_message_completed', {
+          rows: completada[1], processed: completada[2], total: completada[3], batch: completada[4]
+        });
+      }
+      if (mensaje === 'No hay pedidos nuevos para consultar en SAP.') {
+        return getTranslation('auto_sync_stage_no_new_orders');
+      }
+
+      const parcial = mensaje.match(/^(.+?) Progreso parcial: (\d+)\/(\d+) pedidos consultados; (\d+) características guardadas en BBDD; quedan (\d+) pedidos\.$/);
+      if (!parcial) return mensaje;
+      let error = parcial[1];
+      if (error === 'SAP no respondió.') error = getTranslation('auto_sync_message_sap_no_response');
+      else if (error.startsWith('No se pudo consultar SAP: ')) {
+        error = interpolarTraduccionAutoSync('auto_sync_message_sap_error', {
+          error: error.slice('No se pudo consultar SAP: '.length)
+        });
+      }
+      return `${error} ${interpolarTraduccionAutoSync('auto_sync_message_partial', {
+        completed: parcial[2], total: parcial[3], rows: parcial[4], remaining: parcial[5]
+      })}`;
+    }
+
+    function interpolarTraduccionAutoSync(clave, valores) {
+      return Object.entries(valores).reduce(
+        (texto, [nombre, valor]) => texto.replaceAll(
+          `{${nombre}}`, nombre === 'range' ? traducirRangoAutoSyncSap(valor) : valor
+        ),
+        getTranslation(clave)
+      );
+    }
+
+    function traducirRangoAutoSyncSap(rango) {
+      const partes = String(rango).match(/^(\d+-\d+) de (\d+)$/);
+      return partes
+        ? `${partes[1]} ${getTranslation('auto_sync_orders_range_of')} ${partes[2]}`
+        : rango;
+    }
+
+    function traducirEtapaAutoSyncSap(etapa) {
+      if (!etapa) return '';
+      const etapaNormalizada = etapa.replace(/\.{3}$/, '…');
+      const reglas = [
+        [/^Leyendo pedidos activos de Omegas…$/, 'auto_sync_stage_reading_orders', {}],
+        [/^Preparando consulta a SAP en grupos de (\d+) \((\d+) pedidos\)…$/, 'auto_sync_stage_preparing_auto', { batch: 1, total: 2 }],
+        [/^Preparando (\d+) pedidos para consultar en grupos de (\d+)…$/, 'auto_sync_stage_preparing', { total: 1, batch: 2 }],
+        [/^Esperando respuesta de SAP: (\d+) pedidos pendientes…$/, 'auto_sync_stage_waiting_sap', { total: 1 }],
+        [/^Consultando SAP: lote (\d+)\/(\d+), pedidos (.+)…$/, 'auto_sync_stage_querying_batch', { batch_number: 1, batches: 2, range: 3 }],
+        [/^SAP respondió al lote (\d+)\/(\d+); validando pedidos (.+)…$/, 'auto_sync_stage_validating_batch', { batch_number: 1, batches: 2, range: 3 }],
+        [/^Respuesta de SAP recibida; validando datos de (\d+) pedidos…$/, 'auto_sync_stage_validating_orders', { total: 1 }],
+        [/^SAP validó (\d+) pedidos; insertando lote (\d+)\/(\d+) en BBDD \((.+)\)…$/, 'auto_sync_stage_saving_batch', { count: 1, batch_number: 2, batches: 3, range: 4 }],
+        [/^SAP respondió: (\d+) pedidos procesados; guardando características…$/, 'auto_sync_stage_saving_characteristics', { count: 1 }],
+        [/^BBDD: eliminando características anteriores de (\d+)\/(\d+) pedidos; transacción sin confirmar…$/, 'auto_sync_stage_deleting_previous', { current: 1, total: 2 }],
+        [/^BBDD: insertando (\d+) características del lote; transacción en curso…$/, 'auto_sync_stage_inserting', { count: 1 }],
+        [/^BBDD: confirmando transacción del lote \((\d+) pedidos\)…$/, 'auto_sync_stage_committing', { count: 1 }],
+        [/^Lote (\d+)\/(\d+) · (.+)$/, 'auto_sync_stage_batch_prefix', { batch_number: 1, batches: 2, stage: 3 }],
+        [/^Lote (\d+)\/(\d+) guardado y confirmado en BBDD: (\d+)\/(\d+) pedidos consultados; (\d+) características guardadas; quedan (\d+)\.$/, 'auto_sync_stage_batch_done', { batch_number: 1, batches: 2, completed: 3, total: 4, rows: 5, remaining: 6 }],
+        [/^(?:Muestra|Prueba) consultada: pedidos (\d+)\/(\d+); quedan (\d+); sin cambios en BBDD\.$/, 'auto_sync_stage_read_only_done', { completed: 1, total: 2, remaining: 3 }],
+        [/^Todos los grupos insertados en BBDD: (\d+)\/(\d+) pedidos; quedan (\d+)\.$/, 'auto_sync_stage_all_batches_saved', { completed: 1, total: 2, remaining: 3 }],
+        [/^Sincronización completada$/, 'auto_sync_stage_complete', {}],
+        [/^No hay pedidos nuevos para sincronizar; los pedidos activos ya tienen datos en BBDD\.$/, 'auto_sync_stage_no_new_orders', {}],
+        [/^No hay pedidos activos para sincronizar\.$/, 'auto_sync_stage_no_active_orders', {}],
+        [/^No hay pedidos activos para consultar en SAP\.$/, 'auto_sync_stage_no_active_orders', {}],
+        [/^Finalizando la comprobación sin guardar en base de datos…$/, 'auto_sync_stage_dry_run_finishing', {}]
+      ];
+
+      for (const [expresion, clave, posiciones] of reglas) {
+        const coincidencia = etapaNormalizada.match(expresion);
+        if (!coincidencia) continue;
+        if (clave === 'auto_sync_stage_batch_prefix') {
+          return interpolarTraduccionAutoSync(clave, {
+            batch_number: coincidencia[1],
+            batches: coincidencia[2],
+            stage: traducirEtapaAutoSyncSap(coincidencia[3])
+          });
+        }
+        const valores = Object.fromEntries(
+          Object.entries(posiciones).map(([nombre, indice]) => [nombre, coincidencia[indice]])
+        );
+        return interpolarTraduccionAutoSync(clave, valores);
+      }
+      return etapa;
+    }
+
     function actualizarVistaProgresoAutoSap(config) {
       const estado = config.last_status || '';
       const enCurso = estado === 'RUNNING';
@@ -666,14 +763,14 @@
 
       autoSyncSapLastAttemptAt = config.last_attempt_at || null;
       lastRun.textContent = config.last_attempt_at
-        ? `${getTranslation('auto_sync_orders_last_run')}: ${new Date(config.last_attempt_at).toLocaleString()} · ${estado} · ${config.last_message || ''}`
+        ? `${getTranslation('auto_sync_orders_last_run')}: ${new Date(config.last_attempt_at).toLocaleString()} · ${traducirEstadoAutoSyncSap(estado)} · ${traducirMensajeAutoSyncSap(config.last_message || '')}`
         : getTranslation('auto_sync_orders_never_run');
 
       const tieneProgreso = config.last_attempt_at && config.last_progress !== null && config.last_progress !== undefined;
       panel.style.display = tieneProgreso ? 'block' : 'none';
       if (!tieneProgreso) return;
 
-      stage.textContent = config.last_stage || '';
+      stage.textContent = traducirEtapaAutoSyncSap(config.last_stage || '');
       spinner.style.display = enCurso ? 'inline-block' : 'none';
       barra.style.width = `${progreso}%`;
       barra.parentElement.setAttribute('role', 'progressbar');

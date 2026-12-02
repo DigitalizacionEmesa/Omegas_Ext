@@ -5851,18 +5851,28 @@ def _pedidos_exportados_tiene_origen(cursor):
     return bool(row and row[0])
 
 
-def _cargar_pedidos_activos_para_sap():
-    """La cabecera de Omegas determina qué pedidos se consultan en SAP."""
+def _cargar_pedidos_activos_para_sap(solo_nuevos=False):
+    """Lee pedidos activos; el modo incremental excluye los que ya tienen datos en BBDD."""
     with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
         cursor = conn.cursor()
         test_limit_sql = (
             f'TOP ({SAP_ORDER_CHARS_TEST_ORDER_LIMIT}) ' if SAP_ORDER_CHARS_TEST_MODE else ''
         )
+        filtro_nuevos_sql = """
+            AND NOT EXISTS (
+                SELECT 1
+                FROM OB.pedidos_exportados AS exportado
+                WHERE LTRIM(RTRIM(exportado.sales_document)) = LTRIM(RTRIM(cabecera.NumeroPedido))
+                   OR TRY_CONVERT(BIGINT, exportado.sales_document) = TRY_CONVERT(BIGINT, cabecera.NumeroPedido)
+            )
+        """ if solo_nuevos else ''
         cursor.execute(f"""
-            SELECT DISTINCT {test_limit_sql}LTRIM(RTRIM(NumeroPedido)) AS NumeroPedido
-            FROM OB.PedidosCabecera
-            WHERE NumeroPedido IS NOT NULL AND LTRIM(RTRIM(NumeroPedido)) <> ''
-            ORDER BY LTRIM(RTRIM(NumeroPedido))
+            SELECT DISTINCT {test_limit_sql}LTRIM(RTRIM(cabecera.NumeroPedido)) AS NumeroPedido
+            FROM OB.PedidosCabecera AS cabecera
+            WHERE cabecera.NumeroPedido IS NOT NULL
+              AND LTRIM(RTRIM(cabecera.NumeroPedido)) <> ''
+              {filtro_nuevos_sql}
+            ORDER BY NumeroPedido
         """)
         return [str(row.NumeroPedido).strip() for row in cursor.fetchall()]
 
@@ -5982,7 +5992,7 @@ def auto_sync_pedidos_sap_loop():
             if claimed:
                 try:
                     with app.app_context():
-                        documentos = _cargar_pedidos_activos_para_sap()
+                        documentos = _cargar_pedidos_activos_para_sap(solo_nuevos=True)
                         if documentos:
                             total_pedidos = len(documentos)
                             _actualizar_estado_auto_sync_pedidos_sap(
@@ -6006,9 +6016,11 @@ def auto_sync_pedidos_sap_loop():
                             message = result.get('mensaje') or 'Sin resultado de SAP.'
                         else:
                             _actualizar_estado_auto_sync_pedidos_sap(
-                                slot_programado, 100, 'No hay pedidos activos para sincronizar.', 0, 0,
+                                slot_programado, 100,
+                                'No hay pedidos nuevos para sincronizar; los pedidos activos ya tienen datos en BBDD.',
+                                0, 0,
                             )
-                            ok, message = True, 'No hay pedidos activos para consultar en SAP.'
+                            ok, message = True, 'No hay pedidos nuevos para consultar en SAP.'
                 except Exception:
                     logging.exception('[SYNC-PEDIDOS-SAP] Falló la ejecución automática.')
                     ok, message = False, 'Error leyendo pedidos o ejecutando la sincronización.'

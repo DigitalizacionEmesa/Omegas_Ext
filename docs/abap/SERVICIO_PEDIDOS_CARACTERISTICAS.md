@@ -133,6 +133,8 @@ PRE y QUA permiten consultar SAP e importar las características recibidas en `O
 
 La importación automática usa una hora de inicio local y un intervalo entero de 1 a 24 horas. Por ejemplo, inicio a las 05:00 e intervalo de 6 horas programa las consultas a las 05:00, 11:00, 17:00 y 23:00. El script idempotente `SQL/ADD_PEDIDOS_SAP_AUTO_SYNC.sql` añade el intervalo y el identificador de cada turno a instalaciones existentes.
 
+La tarea automática selecciona solo pedidos activos que aún no tengan filas en `OB.pedidos_exportados`, comparando el número de pedido con y sin ceros iniciales. Los pedidos ya importados no se vuelven a consultar automáticamente; la sincronización manual conserva su selección actual.
+
 ## Límites de verificación
 
 - El servicio PRE respondió HTTP 200 en una prueba anterior con 20 pedidos (173 características); el 30-11-2026 devolvió HTTP 500 incluso para un pedido. Ninguna de estas pruebas escribió en SQL.
