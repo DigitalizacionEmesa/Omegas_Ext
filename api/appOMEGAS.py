@@ -160,13 +160,13 @@ SAP_ORDER_CHARS_URL = SAP_ORDER_CHARS_PROFILE.get('url', '')
 SAP_ORDER_CHARS_CLIENT = SAP_ORDER_CHARS_PROFILE.get('client', '')
 SAP_ORDER_CHARS_USER = SAP_ORDER_CHARS_PROFILE.get('user', '')
 SAP_ORDER_CHARS_PASSWORD = SAP_ORDER_CHARS_PROFILE.get('password', '')
-# Cada POST a SAP lleva como máximo 100 pedidos. El guardado SQL se hace al
+# Cada POST a SAP lleva como máximo 20 pedidos. El guardado SQL se hace al
 # terminar todas las consultas, en una única transacción para evitar parciales.
-SAP_ORDER_CHARS_BATCH_SIZE = 100
+SAP_ORDER_CHARS_BATCH_SIZE = 20
 SAP_ORDER_CHARS_JOBS = {}
 SAP_ORDER_CHARS_JOBS_LOCK = threading.Lock()
 SAP_ORDER_CHARS_EXECUTION_LOCK = threading.Lock()
-SAP_ORDER_CHARS_TIMEOUT_SECONDS = 60
+SAP_ORDER_CHARS_TIMEOUT_SECONDS = 120
 SAP_ORDER_CHARS_AUTO_POLL_SECONDS = 30
 # Modo temporal de prueba local: consulta solo 20 pedidos y nunca escribe en SQL.
 # Desactivar estas constantes cuando el servicio SAP se valide para la sincronización completa.

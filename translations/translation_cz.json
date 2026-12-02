@@ -73,7 +73,7 @@
   "sync_orders_card": "SYNCHRONIZOVAT OBJEDNÁVKY SE SAP",
   "auto_sync_orders_card": "AUTOMATICKÝ IMPORT SAP",
   "auto_sync_orders_title": "Automatický import ze SAP",
-  "auto_sync_orders_explanation": "Aktivní objednávky Omegas se v SAP kontrolují od zvoleného času a během dne se opakují ve zvoleném intervalu. Každý požadavek obsahuje nejvýše 100 objednávek.",
+  "auto_sync_orders_explanation": "Aktivní objednávky Omegas se v SAP kontrolují od zvoleného času a během dne se opakují ve zvoleném intervalu. Každý požadavek obsahuje nejvýše 20 objednávek.",
   "auto_sync_orders_enabled": "Zapnout automatickou synchronizaci",
   "auto_sync_orders_time": "Denní čas zahájení",
   "auto_sync_orders_interval": "Opakovat každých (hodin)",

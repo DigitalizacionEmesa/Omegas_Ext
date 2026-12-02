@@ -11,7 +11,7 @@ Ambas opciones comparten la consulta, validación y persistencia de característ
 
 El botón de archivo envía `multipart/form-data` al endpoint Omegas `/api/sincronizar-pedidos-sap-archivo`, en el campo `archivo`. Se admiten `.xlsx` y `.csv`; la cabecera del pedido puede ser `Doc.vtas`, `Sales document`, `Pedido`, `NumeroPedido` o `VBELN`. Si no reconoce una cabecera, toma los valores de la primera columna. Los duplicados se eliminan antes de consultar SAP.
 
-El backend envía lotes de hasta 100 pedidos. Cada lote se consulta completamente antes de iniciar la transacción SQL. Si SAP falla o devuelve una respuesta incompleta/incorrecta, no se modifica la tabla. Para los pedidos que SAP confirma como existentes, la transacción sustituye sus filas anteriores por la respuesta nueva, de modo que características que hayan desaparecido o cambiado no queden obsoletas.
+El backend envía lotes de hasta 20 pedidos y espera hasta 120 segundos por respuesta. Cada lote se consulta completamente antes de iniciar la transacción SQL. Si SAP falla o devuelve una respuesta incompleta/incorrecta, no se modifica la tabla. Para los pedidos que SAP confirma como existentes, la transacción sustituye sus filas anteriores por la respuesta nueva, de modo que características que hayan desaparecido o cambiado no queden obsoletas.
 
 No se modifica el reporte `ZSDR_ORDCHAR`. El nuevo endpoint lee `VBAK`/`VBAP` por los `VBELN` recibidos y usa `VC_I_GET_CONFIGURATION`, como el reporte existente. El resultado tiene solo estas cuatro columnas: pedido, material, nombre de característica y valor.
 
@@ -31,7 +31,7 @@ La validación se aplica tanto en el handler ABAP como en el backend Omegas.
 - Nodo ICF que has creado en PRE bajo `bc`: `/sap/bc/ZZWS_ORDER_CHAR`
 - Content-Type: `application/json`
 - Autenticación: la configurada para el nodo ICF; Omegas envía Basic Auth si el perfil activo tiene usuario y contraseña.
-- Máximo: 100 pedidos por petición.
+- Máximo: 20 pedidos por petición.
 
 Petición:
 

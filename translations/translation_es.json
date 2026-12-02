@@ -73,7 +73,7 @@
   "sync_orders_card": "SINCRONIZAR PEDIDOS CON SAP",
   "auto_sync_orders_card": "IMPORTACIÓN AUTOMÁTICA SAP",
   "auto_sync_orders_title": "Importación automática desde SAP",
-  "auto_sync_orders_explanation": "Se consultan los pedidos activos de Omegas en SAP desde la hora indicada y se repite el intervalo elegido durante el día. Cada petición contiene como máximo 100 pedidos.",
+  "auto_sync_orders_explanation": "Se consultan los pedidos activos de Omegas en SAP desde la hora indicada y se repite el intervalo elegido durante el día. Cada petición contiene como máximo 20 pedidos.",
   "auto_sync_orders_enabled": "Activar sincronización automática",
   "auto_sync_orders_time": "Hora de inicio diaria",
   "auto_sync_orders_interval": "Repetir cada (horas)",

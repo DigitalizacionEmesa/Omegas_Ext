@@ -73,7 +73,7 @@
   "sync_orders_card": "SYNC ORDERS WITH SAP",
   "auto_sync_orders_card": "AUTOMATIC SAP IMPORT",
   "auto_sync_orders_title": "Automatic import from SAP",
-  "auto_sync_orders_explanation": "Active Omegas orders are checked in SAP starting at the selected time and repeat at the chosen interval during the day. Each request contains up to 100 orders.",
+  "auto_sync_orders_explanation": "Active Omegas orders are checked in SAP starting at the selected time and repeat at the chosen interval during the day. Each request contains up to 20 orders.",
   "auto_sync_orders_enabled": "Enable automatic synchronization",
   "auto_sync_orders_time": "Daily start time",
   "auto_sync_orders_interval": "Repeat every (hours)",
