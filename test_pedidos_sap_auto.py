@@ -109,7 +109,7 @@ class PedidosSapAutoTests(unittest.TestCase):
              patch.object(orders, 'SAP_ORDER_CHARS_PASSWORD', 'test-password'), \
              patch.object(orders, 'SAP_ORDER_CHARS_CLIENT', '100'), \
              patch.object(orders, 'SAP_ORDER_CHARS_ENVIRONMENT', 'QUA'), \
-             patch.object(orders, 'SAP_ORDER_CHARS_TEST_MODE', False), \
+             patch.object(orders, 'SAP_ORDER_CHARS_TEST_MODE', True), \
              patch.object(orders, 'SAP_ORDER_CHARS_TEST_DRY_RUN', True), \
              patch.object(orders.requests, 'post', side_effect=fake_sap_response), \
              patch.object(orders, '_guardar_caracteristicas_sap') as writer, \
@@ -137,7 +137,7 @@ class PedidosSapAutoTests(unittest.TestCase):
         post.assert_not_called()
         writer.assert_not_called()
 
-    def test_approved_prd_profile_reaches_writer_with_mocked_sap(self):
+    def test_qua_profile_imports_to_database_with_mocked_sap(self):
         response_sap = Mock(status_code=200)
         response_sap.json.return_value = {
             'success': True,
@@ -146,8 +146,7 @@ class PedidosSapAutoTests(unittest.TestCase):
                       'characteristic_name': 'GRP_HSK_TYPE', 'characteristic_value': 'LH'}],
         }
         with orders.app.app_context(), \
-             patch.object(orders, 'SAP_ORDER_CHARS_ENVIRONMENT',
-                          orders.seleccionar_entorno_sap_pedidos('0', '')), \
+             patch.object(orders, 'SAP_ORDER_CHARS_ENVIRONMENT', 'QUA'), \
              patch.object(orders, 'SAP_ORDER_CHARS_URL', 'https://sap.test/order-chars'), \
              patch.object(orders, 'SAP_ORDER_CHARS_USER', 'test-user'), \
              patch.object(orders, 'SAP_ORDER_CHARS_PASSWORD', 'test-password'), \
@@ -155,7 +154,7 @@ class PedidosSapAutoTests(unittest.TestCase):
              patch.object(orders, 'SAP_ORDER_CHARS_TEST_MODE', False), \
              patch.object(orders.requests, 'post', return_value=response_sap), \
              patch.object(orders, '_guardar_caracteristicas_sap') as writer:
-            response, status = orders._ejecutar_sincronizacion_pedidos_sap(['36038'], 'test-PRD')
+            response, status = orders._ejecutar_sincronizacion_pedidos_sap(['36038'], 'test-QUA')
         self.assertEqual(status, 200)
         self.assertTrue(response.get_json()['success'])
         writer.assert_called_once()

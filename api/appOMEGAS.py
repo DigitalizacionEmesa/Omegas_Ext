@@ -6078,8 +6078,6 @@ def _iniciar_job_sincronizacion_pedidos_sap(documentos, origen, documentos_loade
 
 def _guardar_caracteristicas_sap(processed_local_orders, all_rows, progress_callback=None):
     """Sustituye únicamente los pedidos confirmados por SAP en una transacción corta."""
-    if SAP_ORDER_CHARS_ENVIRONMENT != 'PRD':
-        raise RuntimeError('La escritura de características SAP requiere el perfil PRD.')
     with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
         cursor = conn.cursor()
         conn.autocommit = False
@@ -6278,7 +6276,7 @@ def _ejecutar_sincronizacion_pedidos_sap_sin_bloqueo(documentos, origen, progres
                 'registros_guardados': 0,
             }), 200
 
-        if SAP_ORDER_CHARS_ENVIRONMENT != 'PRD' or (SAP_ORDER_CHARS_TEST_MODE and SAP_ORDER_CHARS_TEST_DRY_RUN):
+        if SAP_ORDER_CHARS_TEST_MODE and SAP_ORDER_CHARS_TEST_DRY_RUN:
             report_progress(95, 'Finalizando la comprobación sin guardar en base de datos…')
             logging.info(
                 '%s Prueba completada sin escritura SQL: %s pedidos procesados, '
@@ -6422,8 +6420,8 @@ def importar_primer_lote_pedidos_sap(job_id):
         preview = job['result']
         if not preview.get('pedidos_procesados'):
             return jsonify({'success': False, 'mensaje': 'SAP no confirmó ningún pedido del lote.'}), 400
-        if SAP_ORDER_CHARS_ENVIRONMENT != 'PRD' or (SAP_ORDER_CHARS_TEST_MODE and SAP_ORDER_CHARS_TEST_DRY_RUN):
-            return jsonify({'success': False, 'mensaje': 'El perfil de prueba impide escribir en SQL.'}), 409
+        if SAP_ORDER_CHARS_TEST_MODE and SAP_ORDER_CHARS_TEST_DRY_RUN:
+            return jsonify({'success': False, 'mensaje': 'El modo de prueba impide escribir en SQL.'}), 409
         job['status'] = 'importing'
         job['updated_at'] = time.time()
 

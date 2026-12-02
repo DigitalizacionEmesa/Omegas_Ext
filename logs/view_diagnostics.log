@@ -92908,3 +92908,39 @@
 2026-12-01 07:51:23 | INFO | ✓ Vista retornó 35 registros | Duración: 0.848s
 2026-12-01 07:51:23 | INFO | === FIN: GET /api/pedidos_picking ===
 
+2026-12-01 11:25:41 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-01 11:25:43 | INFO | ✓ Vista retornó 43 registros | Duración: 2.270s
+2026-12-01 11:25:43 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-12-01 11:25:58 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-01 11:26:00 | INFO | ✓ Vista retornó 43 registros | Duración: 1.743s
+2026-12-01 11:26:00 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-12-01 11:26:15 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-01 11:26:17 | INFO | ✓ Vista retornó 43 registros | Duración: 1.794s
+2026-12-01 11:26:17 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-12-01 11:26:32 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-01 11:26:34 | INFO | ✓ Vista retornó 43 registros | Duración: 1.793s
+2026-12-01 11:26:34 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-12-01 11:26:49 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-01 11:26:51 | INFO | ✓ Vista retornó 43 registros | Duración: 1.766s
+2026-12-01 11:26:51 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-12-01 11:28:47 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-01 11:28:47 | INFO | ✓ Vista retornó 2 registros | Duración: 0.070s
+2026-12-01 11:28:47 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-12-01 11:28:50 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-01 11:28:50 | INFO | ✓ Cache hit: pedidos_picking | Registros: 2
+2026-12-01 11:28:50 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-12-01 13:08:00 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-01 13:08:04 | INFO | ✓ Vista retornó 47 registros | Duración: 3.870s
+2026-12-01 13:08:04 | INFO | === FIN: GET /api/pedidos_picking ===
+
+2026-12-02 11:11:43 | INFO | === INICIO: GET /api/pedidos_picking ===
+2026-12-02 11:11:46 | INFO | ✓ Vista retornó 34 registros | Duración: 2.952s
+2026-12-02 11:11:46 | INFO | === FIN: GET /api/pedidos_picking ===
+

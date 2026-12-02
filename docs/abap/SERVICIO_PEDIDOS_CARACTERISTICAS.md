@@ -124,16 +124,16 @@ La selección se guarda en `.env`, que no se versiona:
 - Si `SAP_ORDER_CHARS_PROFILE` está vacío, `SAP_ORDER_CHARS_USE_QUA=1` usa QUA (predeterminado). Cambiar a `0` selecciona PRD explícitamente. `SAP_ORDER_CHARS_PROFILE=PRD` también exige `SAP_ORDER_CHARS_USE_QUA=0`.
 - `SAP_ORDER_CHARS_PRE_URL` y `SAP_ORDER_CHARS_PRE_CLIENT` configuran PRE. En local la URL es `http://EMESApDEVapp:8000/sap/bc/ZZWS_ORDER_CHAR` y el mandante es `100`.
 - `SAP_ORDER_CHARS_PRD_URL` y `SAP_ORDER_CHARS_PRD_CLIENT` configuran PRD.
-- `SAP_ORDER_CHARS_QUA_URL` y `SAP_ORDER_CHARS_QUA_CLIENT` configuran QUA. QUA (SID `QAS`) tiene un servidor distinto de PRD, aunque ambos usen mandante `100`. La URL HTTP exacta de QUA está pendiente de confirmar en SICF o con Basis; debe permanecer vacía hasta entonces para evitar consultar PRD accidentalmente.
+- `SAP_ORDER_CHARS_QUA_URL` y `SAP_ORDER_CHARS_QUA_CLIENT` configuran QUA. QUA (SID `QAS`) usa `http://emesapquaapp.intranet.sgemesa.com:8000/sap/bc/zzws_order_char` y el mandante `100`, distintos del host de PRD.
 - `SAP_ORDER_CHARS_USER` y `SAP_ORDER_CHARS_PASSWORD` contienen las credenciales comunes; se pueden sobrescribir con variables específicas de PRE, PRD o QUA.
 
 `SAP_ORDER_CHARS_PROFILE=PRE` permite probar el sistema PRE de forma explícita. Para volver a la selección QUA/PRD se deja `SAP_ORDER_CHARS_PROFILE` vacío. El cliente se envía como parámetro `sap-client`; el timeout es de 60 segundos por lote. Las credenciales se cargan desde `.env`; no deben añadirse a Git. El cambio de selector requiere reiniciar el backend.
 
-Con PRE o QUA, el backend consulta SAP y prepara los resultados sin escribir en `OB.pedidos_exportados`. También bloquea la importación de la vista previa. Solo PRD, seleccionado explícitamente con `SAP_ORDER_CHARS_USE_QUA=0`, permite persistir características SAP. Mientras `SAP_ORDER_CHARS_QUA_URL` esté vacío, las consultas QUA fallan con un error de configuración y no usan la URL de PRD como alternativa.
+PRE y QUA permiten consultar SAP e importar las características recibidas en `OB.pedidos_exportados`; QUA sirve para validar el flujo completo. El modo `SAP_ORDER_CHARS_TEST_MODE=1` junto con `SAP_ORDER_CHARS_TEST_DRY_RUN=1` bloquea las escrituras. La selección QUA/PRD sigue controlada por `SAP_ORDER_CHARS_USE_QUA`; cambiar a `0` apunta las consultas a PRD. Si falta `SAP_ORDER_CHARS_QUA_URL`, QUA falla con un error de configuración y no usa la URL de PRD como alternativa.
 
 ## Límites de verificación
 
 - El servicio PRE respondió HTTP 200 en una prueba anterior con 20 pedidos (173 características); el 30-11-2026 devolvió HTTP 500 incluso para un pedido. Ninguna de estas pruebas escribió en SQL.
-- La URL de PRD usada temporalmente para QUA devolvió HTTP 404 el 30-11-2026. La IP de aplicación QAS indicada en SAP GUI acepta TCP/8000, pero devuelve HTTP 503 desde ICM tanto para `ZZWS_ORDER_CHAR` como para `/sap/public/ping`. Esto no confirma la URL ni la activación del servicio en QUA.
+- La URL de PRD usada temporalmente para QUA devolvió HTTP 404 el 30-11-2026. La IP de aplicación QAS indicada en SAP GUI aceptaba TCP/8000, pero devolvía HTTP 503 desde ICM. El 02-12-2026 se configuró la URL proporcionada para QUA y respondió HTTP 200: 5 pedidos/42 características y 101 pedidos/904 características, en ambos casos sin escritura SQL. El lote de 100 tardó 53,59 s frente al timeout de 60 s; conviene revisar ese margen antes de sincronizar todos los pedidos.
 - La petición masiva anterior agotó el timeout de 60 segundos de SAP. La lista desde Excel permite consultar solo los pedidos necesarios.
 - La URL, mandante, autenticación y autorizaciones deben seguir validadas desde el servidor Omegas. `NumeroPedido` se convierte mediante ALPHA en ABAP para buscar `VBAK-VBELN`; la equivalencia se debe confirmar con pedidos reales representativos.
