@@ -389,10 +389,12 @@
   <div id="configuracionSapAutomaticaModal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 1000; justify-content: center; align-items: center; padding: 20px;">
     <div style="background: white; border-radius: 8px; padding: 28px; width: min(480px, 100%); max-height: 90vh; overflow-y: auto;">
       <h2 data-translate-key="auto_sync_orders_title">Importación automática desde SAP</h2>
-      <p data-translate-key="auto_sync_orders_explanation">Cada día se consultan los pedidos activos de Omegas en SAP en lotes de hasta 100. La hora corresponde al servidor de la aplicación. Si activas la opción después de esa hora, se ejecutará hoy.</p>
-      <label style="display:block; margin-bottom: 14px;"><input id="autoSyncSapEnabled" type="checkbox"> <span data-translate-key="auto_sync_orders_enabled">Activar sincronización diaria</span></label>
-      <label for="autoSyncSapTime" data-translate-key="auto_sync_orders_time">Hora diaria</label>
+      <p data-translate-key="auto_sync_orders_explanation">Se consultan los pedidos activos de Omegas en SAP desde la hora indicada y se repite el intervalo elegido durante el día. Cada petición contiene como máximo 100 pedidos.</p>
+      <label style="display:block; margin-bottom: 14px;"><input id="autoSyncSapEnabled" type="checkbox"> <span data-translate-key="auto_sync_orders_enabled">Activar sincronización automática</span></label>
+      <label for="autoSyncSapTime" data-translate-key="auto_sync_orders_time">Hora de inicio diaria</label>
       <input id="autoSyncSapTime" type="time" value="02:00" style="display:block; margin: 8px 0 16px; padding: 8px;">
+      <label for="autoSyncSapInterval" data-translate-key="auto_sync_orders_interval">Repetir cada (horas)</label>
+      <input id="autoSyncSapInterval" type="number" min="1" max="24" step="1" value="6" style="display:block; margin: 8px 0 16px; padding: 8px; width: 100px;">
       <label for="autoSyncSapPassword" data-translate-key="auto_sync_orders_password">Confirma tu contraseña</label>
       <input id="autoSyncSapPassword" type="password" autocomplete="current-password" style="display:block; margin: 8px 0 16px; padding: 8px; width: 100%; box-sizing: border-box;">
       <p id="autoSyncSapLastRun" style="color:#4d6581;"></p>
@@ -630,6 +632,7 @@
         if (!response.ok || !config.success) throw new Error(config.mensaje || getTranslation('auto_sync_orders_error'));
         document.getElementById('autoSyncSapEnabled').checked = config.enabled;
         document.getElementById('autoSyncSapTime').value = config.time || '02:00';
+        document.getElementById('autoSyncSapInterval').value = config.interval_hours || 6;
         document.getElementById('autoSyncSapLastRun').textContent = config.last_attempt_at
           ? `${getTranslation('auto_sync_orders_last_run')}: ${new Date(config.last_attempt_at).toLocaleString()} · ${config.last_status || ''} · ${config.last_message || ''}`
           : getTranslation('auto_sync_orders_never_run');
@@ -656,6 +659,7 @@
           body: JSON.stringify({
             enabled: document.getElementById('autoSyncSapEnabled').checked,
             time: document.getElementById('autoSyncSapTime').value,
+            interval_hours: Number(document.getElementById('autoSyncSapInterval').value),
             user: usuario.num_operario,
             password: document.getElementById('autoSyncSapPassword').value
           })

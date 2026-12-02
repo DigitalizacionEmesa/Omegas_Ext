@@ -5876,10 +5876,13 @@ def configuracion_automatica_pedidos_sap():
         data = request.get_json(silent=True) or {}
         enabled = data.get('enabled')
         hora = data.get('time')
+        intervalo_horas = data.get('interval_hours')
         usuario = str(data.get('user') or '').strip()
         password = data.get('password')
         if not isinstance(enabled, bool) or not isinstance(hora, str):
             return jsonify({'success': False, 'mensaje': 'Indica activación y hora HH:MM.'}), 400
+        if isinstance(intervalo_horas, bool) or not isinstance(intervalo_horas, int) or not 1 <= intervalo_horas <= 24:
+            return jsonify({'success': False, 'mensaje': 'El intervalo debe ser un número entero de 1 a 24 horas.'}), 400
         if not usuario or not isinstance(password, str) or not password:
             return jsonify({'success': False, 'mensaje': 'Confirma tu contraseña para guardar la programación.'}), 400
         try:
@@ -5899,13 +5902,13 @@ def configuracion_automatica_pedidos_sap():
                     return jsonify({'success': False, 'mensaje': 'Credenciales o permisos insuficientes.'}), 403
                 cursor.execute("""
                     UPDATE OB.PedidosSapSyncConfig
-                    SET enabled = ?, hora = ?, updated_at = SYSUTCDATETIME()
+                    SET enabled = ?, hora = ?, intervalo_horas = ?, updated_at = SYSUTCDATETIME()
                     WHERE id = 1
-                """, (int(enabled), hora))
+                """, (int(enabled), hora, intervalo_horas))
                 if cursor.rowcount != 1:
                     return jsonify({'success': False, 'mensaje': 'Falta la fila de configuración en SQL.'}), 503
             cursor.execute("""
-                SELECT enabled, CONVERT(VARCHAR(5), hora, 108),
+                SELECT enabled, CONVERT(VARCHAR(5), hora, 108), intervalo_horas,
                        last_attempt_at, last_status, last_message
                 FROM OB.PedidosSapSyncConfig WHERE id = 1
             """)
@@ -5914,8 +5917,9 @@ def configuracion_automatica_pedidos_sap():
             return jsonify({'success': False, 'mensaje': 'Falta ejecutar SQL/ADD_PEDIDOS_SAP_AUTO_SYNC.sql.'}), 503
         return jsonify({
             'success': True, 'enabled': bool(row[0]), 'time': row[1],
-            'last_attempt_at': row[2].isoformat() + 'Z' if row[2] else None,
-            'last_status': row[3], 'last_message': row[4],
+            'interval_hours': int(row[2]),
+            'last_attempt_at': row[3].isoformat() + 'Z' if row[3] else None,
+            'last_status': row[4], 'last_message': row[5],
         }), 200
     except Exception:
         logging.exception('[SYNC-PEDIDOS-SAP] Error leyendo o guardando configuración automática.')
@@ -5923,20 +5927,40 @@ def configuracion_automatica_pedidos_sap():
 
 
 def auto_sync_pedidos_sap_loop():
-    """Reclama una ejecución por día en SQL para evitar duplicados al reiniciar."""
+    """Reclama cada turno programado en SQL para evitar ejecuciones duplicadas."""
     while True:
         try:
             ahora = datetime.now()  # Hora local del servidor de Omegas.
+            slot_programado = None
             with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
                 cursor = conn.cursor()
                 cursor.execute("""
-                    UPDATE OB.PedidosSapSyncConfig
-                    SET last_attempt_date = ?, last_attempt_at = SYSUTCDATETIME(),
-                        last_status = N'RUNNING', last_message = NULL
-                    WHERE id = 1 AND enabled = 1 AND hora <= ?
-                      AND (last_attempt_date IS NULL OR last_attempt_date < ?)
-                """, (ahora.date(), ahora.strftime('%H:%M'), ahora.date()))
-                claimed = cursor.rowcount == 1
+                    SELECT hora, intervalo_horas
+                    FROM OB.PedidosSapSyncConfig
+                    WHERE id = 1 AND enabled = 1
+                """)
+                config = cursor.fetchone()
+                if config:
+                    hora_inicio = config[0]
+                    if isinstance(hora_inicio, str):
+                        hora_inicio = datetime.strptime(hora_inicio, '%H:%M:%S').time()
+                    inicio_hoy = datetime.combine(ahora.date(), hora_inicio)
+                    if ahora >= inicio_hoy:
+                        intervalo_horas = max(1, min(24, int(config[1] or 6)))
+                        turnos_transcurridos = int((ahora - inicio_hoy).total_seconds() // (intervalo_horas * 3600))
+                        slot_programado = inicio_hoy + timedelta(hours=turnos_transcurridos * intervalo_horas)
+                if slot_programado is not None:
+                    cursor.execute("""
+                        UPDATE OB.PedidosSapSyncConfig
+                        SET last_attempt_date = ?, last_attempt_slot = ?,
+                            last_attempt_at = SYSUTCDATETIME(),
+                            last_status = N'RUNNING', last_message = NULL
+                        WHERE id = 1 AND enabled = 1
+                          AND (last_attempt_slot IS NULL OR last_attempt_slot < ?)
+                    """, (ahora.date(), slot_programado, slot_programado))
+                    claimed = cursor.rowcount == 1
+                else:
+                    claimed = False
             if claimed:
                 try:
                     with app.app_context():
@@ -5956,8 +5980,8 @@ def auto_sync_pedidos_sap_loop():
                         conn.cursor().execute("""
                             UPDATE OB.PedidosSapSyncConfig
                             SET last_status = ?, last_message = ?, last_finished_at = SYSUTCDATETIME()
-                            WHERE id = 1 AND last_attempt_date = ?
-                        """, ('SUCCESS' if ok else 'ERROR', str(message)[:1000], ahora.date()))
+                            WHERE id = 1 AND last_attempt_slot = ?
+                        """, ('SUCCESS' if ok else 'ERROR', str(message)[:1000], slot_programado))
                 except Exception:
                     logging.exception('[SYNC-PEDIDOS-SAP] No se pudo guardar el resultado automático.')
         except Exception:

@@ -22,8 +22,10 @@ BEGIN
         id TINYINT NOT NULL CONSTRAINT PK_PedidosSapSyncConfig PRIMARY KEY,
         enabled BIT NOT NULL CONSTRAINT DF_PedidosSapSyncConfig_Enabled DEFAULT (0),
         hora TIME(0) NOT NULL CONSTRAINT DF_PedidosSapSyncConfig_Hora DEFAULT ('02:00'),
+        intervalo_horas TINYINT NOT NULL CONSTRAINT DF_PedidosSapSyncConfig_Intervalo DEFAULT (6),
         updated_at DATETIME2(0) NOT NULL CONSTRAINT DF_PedidosSapSyncConfig_Updated DEFAULT (SYSUTCDATETIME()),
         last_attempt_date DATE NULL,
+        last_attempt_slot DATETIME2(0) NULL,
         last_attempt_at DATETIME2(0) NULL,
         last_finished_at DATETIME2(0) NULL,
         last_status NVARCHAR(20) NULL,
@@ -31,6 +33,13 @@ BEGIN
         CONSTRAINT CK_PedidosSapSyncConfig_SingleRow CHECK (id = 1)
     );
 END;
+
+IF COL_LENGTH(N'OB.PedidosSapSyncConfig', N'intervalo_horas') IS NULL
+    ALTER TABLE OB.PedidosSapSyncConfig ADD intervalo_horas TINYINT NOT NULL
+        CONSTRAINT DF_PedidosSapSyncConfig_Intervalo DEFAULT (6) WITH VALUES;
+
+IF COL_LENGTH(N'OB.PedidosSapSyncConfig', N'last_attempt_slot') IS NULL
+    ALTER TABLE OB.PedidosSapSyncConfig ADD last_attempt_slot DATETIME2(0) NULL;
 
 IF NOT EXISTS (SELECT 1 FROM OB.PedidosSapSyncConfig WHERE id = 1)
     INSERT INTO OB.PedidosSapSyncConfig (id, enabled, hora) VALUES (1, 0, '02:00');

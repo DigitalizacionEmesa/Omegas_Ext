@@ -131,6 +131,8 @@ La selección se guarda en `.env`, que no se versiona:
 
 PRE y QUA permiten consultar SAP e importar las características recibidas en `OB.pedidos_exportados`; QUA sirve para validar el flujo completo. El modo `SAP_ORDER_CHARS_TEST_MODE=1` junto con `SAP_ORDER_CHARS_TEST_DRY_RUN=1` bloquea las escrituras. La selección QUA/PRD sigue controlada por `SAP_ORDER_CHARS_USE_QUA`; cambiar a `0` apunta las consultas a PRD. Si falta `SAP_ORDER_CHARS_QUA_URL`, QUA falla con un error de configuración y no usa la URL de PRD como alternativa.
 
+La importación automática usa una hora de inicio local y un intervalo entero de 1 a 24 horas. Por ejemplo, inicio a las 05:00 e intervalo de 6 horas programa las consultas a las 05:00, 11:00, 17:00 y 23:00. El script idempotente `SQL/ADD_PEDIDOS_SAP_AUTO_SYNC.sql` añade el intervalo y el identificador de cada turno a instalaciones existentes.
+
 ## Límites de verificación
 
 - El servicio PRE respondió HTTP 200 en una prueba anterior con 20 pedidos (173 características); el 30-11-2026 devolvió HTTP 500 incluso para un pedido. Ninguna de estas pruebas escribió en SQL.
