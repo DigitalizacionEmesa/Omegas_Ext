@@ -57,19 +57,19 @@ class PedidosSapAutoTests(unittest.TestCase):
             connect.assert_not_called()
 
     def test_saves_valid_configuration_after_credential_check(self):
-        cursor = FakeCursor((1, '02:30', None, None, None))
+        cursor = FakeCursor((1, '02:30', 6, None, None, None, 0, None, None, None, None))
         with patch.object(orders, 'ConexionODBCCZ', return_value=FakeConnection(cursor)), \
              patch.object(orders, 'buscar_usuario_cz', return_value=(1, '123', 'User', 'hash', 5, None)), \
              patch.object(orders, 'verificar_password_usuario', return_value=True):
             response = self.client.post('/api/pedidos-sap/configuracion-automatica',
-                                        json={'enabled': True, 'time': '02:30',
+                                        json={'enabled': True, 'time': '02:30', 'interval_hours': 6,
                                               'user': '123', 'password': 'test'})
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.get_json()['enabled'])
-        self.assertEqual(cursor.statements[0][1], (1, '02:30'))
+        self.assertEqual(cursor.statements[0][1], (1, '02:30', 6))
 
     def test_worker_claims_once_and_records_result(self):
-        cursor = FakeCursor()
+        cursor = FakeCursor(('00:00:00', 6))
         with orders.app.app_context():
             response = orders.jsonify({'success': True, 'mensaje': 'Guardados 2 pedidos.'})
         with patch.object(orders, 'ConexionODBCCZ', return_value=FakeConnection(cursor)), \
@@ -79,9 +79,11 @@ class PedidosSapAutoTests(unittest.TestCase):
             with self.assertRaises(StopIteration):
                 orders.auto_sync_pedidos_sap_loop()
         load.assert_called_once()
-        sync.assert_called_once_with(['1', '2'], 'automática')
-        self.assertIn('last_attempt_date', cursor.statements[0][0])
-        self.assertEqual(cursor.statements[1][1][0], 'SUCCESS')
+        sync.assert_called_once()
+        self.assertEqual(sync.call_args.args, (['1', '2'], 'automática'))
+        self.assertIn('progress_callback', sync.call_args.kwargs)
+        self.assertTrue(any('last_attempt_date' in sql for sql, _ in cursor.statements))
+        self.assertEqual(cursor.statements[-1][1][0], 'SUCCESS')
 
     def test_sap_dry_run_splits_101_orders_without_sql_write(self):
         batch_sizes = []
@@ -118,8 +120,8 @@ class PedidosSapAutoTests(unittest.TestCase):
                 [str(index) for index in range(1, 102)], 'test-sin-escritura'
             )
         self.assertEqual(status, 200)
-        self.assertEqual(batch_sizes, [100, 1])
-        self.assertEqual(clients, ['100', '100'])
+        self.assertEqual(batch_sizes, [10] * 10 + [1])
+        self.assertEqual(clients, ['100'] * 11)
         self.assertEqual(response.get_json()['pedidos_procesados'], 101)
         self.assertEqual(response.get_json()['registros_preparados'], 101)
         self.assertFalse(response.get_json()['escritura_sql'])

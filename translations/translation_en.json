@@ -73,7 +73,7 @@
   "sync_orders_card": "SYNC ORDERS WITH SAP",
   "auto_sync_orders_card": "AUTOMATIC SAP IMPORT",
   "auto_sync_orders_title": "Automatic import from SAP",
-  "auto_sync_orders_explanation": "All active orders are sent to SAP in a single request starting at the selected time, then repeated at the chosen interval during the day.",
+  "auto_sync_orders_explanation": "Active orders are sent to SAP in groups of 10. Each group is validated and saved to the database before the next one starts.",
   "auto_sync_orders_remaining": "Orders remaining",
   "auto_sync_orders_elapsed": "Elapsed",
   "auto_sync_orders_enabled": "Enable automatic synchronization",

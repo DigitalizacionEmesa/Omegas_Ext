@@ -73,7 +73,7 @@
   "sync_orders_card": "SYNCHRONIZOVAT OBJEDNÁVKY SE SAP",
   "auto_sync_orders_card": "AUTOMATICKÝ IMPORT SAP",
   "auto_sync_orders_title": "Automatický import ze SAP",
-  "auto_sync_orders_explanation": "Všechny aktivní objednávky se odešlou do SAP v jednom požadavku od zvoleného času a potom se kontrola během dne opakuje ve zvoleném intervalu.",
+  "auto_sync_orders_explanation": "Aktivní objednávky se odesílají do SAP ve skupinách po 10. Každá skupina se ověří a uloží do databáze, než se začne další.",
   "auto_sync_orders_remaining": "Zbývající objednávky",
   "auto_sync_orders_elapsed": "Uplynulý čas",
   "auto_sync_orders_enabled": "Zapnout automatickou synchronizaci",

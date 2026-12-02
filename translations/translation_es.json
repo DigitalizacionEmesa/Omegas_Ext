@@ -73,7 +73,7 @@
   "sync_orders_card": "SINCRONIZAR PEDIDOS CON SAP",
   "auto_sync_orders_card": "IMPORTACIÓN AUTOMÁTICA SAP",
   "auto_sync_orders_title": "Importación automática desde SAP",
-  "auto_sync_orders_explanation": "Se consultan todos los pedidos activos en una única petición a SAP desde la hora indicada y se repite el intervalo elegido durante el día.",
+  "auto_sync_orders_explanation": "Los pedidos activos se consultan en SAP en grupos de 10. Cada grupo se valida y se guarda en BBDD antes de continuar con el siguiente.",
   "auto_sync_orders_remaining": "Pedidos pendientes",
   "auto_sync_orders_elapsed": "Tiempo transcurrido",
   "auto_sync_orders_enabled": "Activar sincronización automática",

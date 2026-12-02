@@ -160,9 +160,9 @@ SAP_ORDER_CHARS_URL = SAP_ORDER_CHARS_PROFILE.get('url', '')
 SAP_ORDER_CHARS_CLIENT = SAP_ORDER_CHARS_PROFILE.get('client', '')
 SAP_ORDER_CHARS_USER = SAP_ORDER_CHARS_PROFILE.get('user', '')
 SAP_ORDER_CHARS_PASSWORD = SAP_ORDER_CHARS_PROFILE.get('password', '')
-# La sincronización consulta todos los pedidos activos en una única petición.
-# La vista previa mantiene una muestra acotada para revisión manual.
-SAP_ORDER_CHARS_PREVIEW_LIMIT = 20
+# La sincronización consulta y guarda grupos pequeños de forma secuencial.
+SAP_ORDER_CHARS_BATCH_SIZE = 10
+SAP_ORDER_CHARS_PREVIEW_LIMIT = 10
 SAP_ORDER_CHARS_JOBS = {}
 SAP_ORDER_CHARS_JOBS_LOCK = threading.Lock()
 SAP_ORDER_CHARS_EXECUTION_LOCK = threading.Lock()
@@ -5987,7 +5987,7 @@ def auto_sync_pedidos_sap_loop():
                             total_pedidos = len(documentos)
                             _actualizar_estado_auto_sync_pedidos_sap(
                                 slot_programado, 3,
-                                f'Preparando consulta única a SAP ({total_pedidos} pedidos)…',
+                                f'Preparando consulta a SAP en grupos de {SAP_ORDER_CHARS_BATCH_SIZE} ({total_pedidos} pedidos)…',
                                 total_pedidos, total_pedidos,
                             )
                             response, status = _ejecutar_sincronizacion_pedidos_sap(
@@ -6158,14 +6158,21 @@ def _guardar_caracteristicas_sap(processed_local_orders, all_rows, progress_call
                     'WHERE LTRIM(RTRIM(sales_document)) = ?',
                     (pedido,)
                 )
-                if progress_callback and (index == len(processed_local_orders) or index % 25 == 0):
+                if progress_callback and (index == len(processed_local_orders) or index % 5 == 0):
                     progress_callback(
-                        82 + int((index / len(processed_local_orders)) * 14),
-                        f'Guardando pedidos: {index} de {len(processed_local_orders)}…',
+                        82 + int((index / len(processed_local_orders)) * 8),
+                        f'BBDD: eliminando características anteriores de {index}/{len(processed_local_orders)} pedidos; transacción sin confirmar…',
                         len(processed_local_orders) - index,
                         len(processed_local_orders),
                     )
             if all_rows:
+                if progress_callback:
+                    progress_callback(
+                        91,
+                        f'BBDD: insertando {len(all_rows)} características del lote; transacción en curso…',
+                        0,
+                        len(processed_local_orders),
+                    )
                 if tiene_origen_importacion:
                     cursor.executemany("""
                         INSERT INTO OB.pedidos_exportados (
@@ -6179,6 +6186,13 @@ def _guardar_caracteristicas_sap(processed_local_orders, all_rows, progress_call
                             sales_document, material, characteristic_name, characteristic_value
                         ) VALUES (?, ?, ?, ?)
                     """, all_rows)
+            if progress_callback:
+                progress_callback(
+                    94,
+                    f'BBDD: confirmando transacción del lote ({len(processed_local_orders)} pedidos)…',
+                    0,
+                    len(processed_local_orders),
+                )
             conn.commit()
         except Exception:
             conn.rollback()
@@ -6227,92 +6241,162 @@ def _ejecutar_sincronizacion_pedidos_sap_sin_bloqueo(documentos, origen, progres
     if not requested_orders:
         return jsonify({'success': False, 'mensaje': 'No se recibieron números de pedido válidos.'}), 400
 
+    total_pedidos = len(requested_orders)
+    pedidos_consultados = 0
+    registros_guardados = 0
+    solo_lectura = preview_only or (SAP_ORDER_CHARS_TEST_MODE and SAP_ORDER_CHARS_TEST_DRY_RUN)
+
+    def mensaje_con_progreso(mensaje):
+        if solo_lectura:
+            return (
+                f'{mensaje} Progreso: {pedidos_consultados}/{total_pedidos} pedidos consultados; '
+                f'quedan {total_pedidos - pedidos_consultados}.'
+            )
+        return (
+            f'{mensaje} Progreso parcial: {pedidos_consultados}/{total_pedidos} pedidos consultados; '
+            f'{registros_guardados} características guardadas en BBDD; '
+            f'quedan {total_pedidos - pedidos_consultados} pedidos.'
+        )
+
     try:
         report_progress(
-            5, 'Preparando pedidos para consultar en SAP…',
-            len(requested_orders), len(requested_orders),
+            5, f'Preparando {total_pedidos} pedidos para consultar en grupos de {SAP_ORDER_CHARS_BATCH_SIZE}…',
+            total_pedidos, total_pedidos,
         )
         auth = requests.auth.HTTPBasicAuth(SAP_ORDER_CHARS_USER, SAP_ORDER_CHARS_PASSWORD)
         query_params = {'sap-client': SAP_ORDER_CHARS_CLIENT} if SAP_ORDER_CHARS_CLIENT else None
         all_rows = []
         processed_orders = set()
-        consulta_started_at = time.monotonic()
-        logging.info(
-            '%s Origen %s: consulta única a SAP (%s pedidos).',
-            log_prefix, origen, len(requested_orders)
-        )
-        report_progress(
-            8,
-            f'Esperando respuesta de SAP: {len(requested_orders)} pedidos pendientes…',
-            len(requested_orders),
-            len(requested_orders),
-        )
-        response = requests.post(
-            SAP_ORDER_CHARS_URL,
-            params=query_params,
-            json={'sales_documents': requested_orders},
-            auth=auth,
-            headers={'Accept': 'application/json'},
-        )
-        response.raise_for_status()
-        logging.info(
-            '%s SAP respondió a la consulta única en %.2f s (HTTP %s).',
-            log_prefix, time.monotonic() - consulta_started_at, response.status_code
-        )
-        report_progress(
-            72,
-            f'Respuesta de SAP recibida; validando datos de {len(requested_orders)} pedidos…',
-            len(requested_orders),
-            len(requested_orders),
-        )
-        try:
-            sap_result = response.json()
-        except ValueError as exc:
-            raise ValueError('SAP devolvió una respuesta que no es JSON válido.') from exc
+        total_lotes = (total_pedidos + SAP_ORDER_CHARS_BATCH_SIZE - 1) // SAP_ORDER_CHARS_BATCH_SIZE
 
-        success_value = sap_result.get('success') if isinstance(sap_result, dict) else None
-        if success_value not in (True, 'X', 'x', 'true', 'TRUE', '1'):
-            message = sap_result.get('message') if isinstance(sap_result, dict) else None
-            raise ValueError(message or 'SAP no confirmó la consulta de características.')
-        response_processed = sap_result.get('processed_sales_documents')
-        response_rows = sap_result.get('rows')
-        if not isinstance(response_processed, list) or not isinstance(response_rows, list):
-            raise ValueError('SAP debe devolver processed_sales_documents y rows como listas.')
+        for inicio in range(0, total_pedidos, SAP_ORDER_CHARS_BATCH_SIZE):
+            lote = requested_orders[inicio:inicio + SAP_ORDER_CHARS_BATCH_SIZE]
+            fin = inicio + len(lote)
+            numero_lote = inicio // SAP_ORDER_CHARS_BATCH_SIZE + 1
+            pedidos_lote = f'{inicio + 1}-{fin} de {total_pedidos}'
+            pendientes_actuales = total_pedidos - inicio
+            progreso_lote = 5 + int((inicio / total_pedidos) * 75)
+            consulta_started_at = time.monotonic()
+            logging.info(
+                '%s Origen %s: lote %s/%s a SAP (%s pedidos; %s).',
+                log_prefix, origen, numero_lote, total_lotes, len(lote), pedidos_lote,
+            )
+            report_progress(
+                progreso_lote,
+                f'Consultando SAP: lote {numero_lote}/{total_lotes}, pedidos {pedidos_lote}…',
+                pendientes_actuales, total_pedidos,
+            )
+            response = requests.post(
+                SAP_ORDER_CHARS_URL,
+                params=query_params,
+                json={'sales_documents': lote},
+                auth=auth,
+                headers={'Accept': 'application/json'},
+            )
+            response.raise_for_status()
+            logging.info(
+                '%s SAP respondió al lote %s/%s en %.2f s (HTTP %s).',
+                log_prefix, numero_lote, total_lotes,
+                time.monotonic() - consulta_started_at, response.status_code,
+            )
+            report_progress(
+                min(79, progreso_lote + 1),
+                f'SAP respondió al lote {numero_lote}/{total_lotes}; validando pedidos {pedidos_lote}…',
+                pendientes_actuales, total_pedidos,
+            )
+            try:
+                sap_result = response.json()
+            except ValueError as exc:
+                raise ValueError('SAP devolvió una respuesta que no es JSON válido.') from exc
 
-        requested_normalized = {pedido.lstrip('0') or '0' for pedido in requested_orders}
-        processed_normalized = set()
-        for valor in response_processed:
-            normalizado = str(valor or '').strip().lstrip('0') or '0'
-            if normalizado not in requested_normalized:
-                raise ValueError('SAP indicó como procesado un pedido que no se había solicitado.')
-            processed_orders.add(normalizado)
-            processed_normalized.add(normalizado)
+            success_value = sap_result.get('success') if isinstance(sap_result, dict) else None
+            if success_value not in (True, 'X', 'x', 'true', 'TRUE', '1'):
+                message = sap_result.get('message') if isinstance(sap_result, dict) else None
+                raise ValueError(message or 'SAP no confirmó la consulta de características.')
+            response_processed = sap_result.get('processed_sales_documents')
+            response_rows = sap_result.get('rows')
+            if not isinstance(response_processed, list) or not isinstance(response_rows, list):
+                raise ValueError('SAP debe devolver processed_sales_documents y rows como listas.')
 
-        for fila in response_rows:
-            if not isinstance(fila, dict):
-                raise ValueError('SAP devolvió una fila de características con formato inválido.')
-            documento = str(fila.get('sales_document') or '').strip()
-            material = str(fila.get('material') or '').strip()
-            nombre = str(fila.get('characteristic_name') or '').strip()
-            valor = str(fila.get('characteristic_value') or '').strip()
-            normalizado = documento.lstrip('0') or '0'
-            if normalizado not in requested_normalized:
-                raise ValueError('SAP devolvió características de un pedido no solicitado.')
-            if normalizado not in processed_normalized:
-                raise ValueError('SAP devolvió un pedido que no marcó como procesado.')
-            if not material or not nombre:
-                raise ValueError('SAP devolvió una característica sin material o nombre.')
-            if normalizar_caracteristica_importable(nombre, valor):
-                all_rows.append((
-                    order_by_normalized.get(normalizado, documento),
-                    material, nombre, valor,
-                ))
-        report_progress(
-            80,
-            f'SAP respondió: {len(processed_orders)} pedidos procesados; guardando características…',
-            len(processed_orders),
-            len(processed_orders),
-        )
+            lote_normalizado = {pedido.lstrip('0') or '0' for pedido in lote}
+            procesados_lote_normalizado = set()
+            pedidos_procesados_lote = []
+            filas_lote = []
+            for valor in response_processed:
+                normalizado = str(valor or '').strip().lstrip('0') or '0'
+                if normalizado not in lote_normalizado:
+                    raise ValueError('SAP indicó como procesado un pedido que no se había solicitado.')
+                if normalizado not in procesados_lote_normalizado:
+                    procesados_lote_normalizado.add(normalizado)
+                    pedidos_procesados_lote.append(order_by_normalized[normalizado])
+
+            for fila in response_rows:
+                if not isinstance(fila, dict):
+                    raise ValueError('SAP devolvió una fila de características con formato inválido.')
+                documento = str(fila.get('sales_document') or '').strip()
+                material = str(fila.get('material') or '').strip()
+                nombre = str(fila.get('characteristic_name') or '').strip()
+                valor = str(fila.get('characteristic_value') or '').strip()
+                normalizado = documento.lstrip('0') or '0'
+                if normalizado not in lote_normalizado:
+                    raise ValueError('SAP devolvió características de un pedido no solicitado.')
+                if normalizado not in procesados_lote_normalizado:
+                    raise ValueError('SAP devolvió un pedido que no marcó como procesado.')
+                if not material or not nombre:
+                    raise ValueError('SAP devolvió una característica sin material o nombre.')
+                if normalizar_caracteristica_importable(nombre, valor):
+                    filas_lote.append((
+                        order_by_normalized.get(normalizado, documento),
+                        material, nombre, valor,
+                    ))
+
+            if not solo_lectura and pedidos_procesados_lote:
+                progreso_lote_completo = 5 + int((fin / total_pedidos) * 75)
+
+                def reportar_progreso_bbdd(porcentaje, etapa_bbdd, _, __):
+                    avance_bbdd = max(0, min(12, porcentaje - 82))
+                    progreso_bbdd = progreso_lote + 2 + int(
+                        (avance_bbdd / 12) * max(0, progreso_lote_completo - progreso_lote - 2)
+                    )
+                    report_progress(
+                        progreso_bbdd,
+                        f'Lote {numero_lote}/{total_lotes} · {etapa_bbdd}',
+                        pendientes_actuales,
+                        total_pedidos,
+                    )
+
+                report_progress(
+                    min(80, progreso_lote + 2),
+                    f'SAP validó {len(pedidos_procesados_lote)} pedidos; insertando lote {numero_lote}/{total_lotes} en BBDD ({pedidos_lote})…',
+                    pendientes_actuales, total_pedidos,
+                )
+                _guardar_caracteristicas_sap(
+                    pedidos_procesados_lote,
+                    filas_lote,
+                    progress_callback=reportar_progreso_bbdd,
+                )
+                registros_guardados += len(filas_lote)
+
+            processed_orders.update(procesados_lote_normalizado)
+            if solo_lectura:
+                all_rows.extend(filas_lote)
+            pedidos_consultados += len(lote)
+            pendientes_despues = total_pedidos - fin
+            if preview_only:
+                etapa_lote = f'Muestra consultada: pedidos {pedidos_consultados}/{total_pedidos}; quedan {pendientes_despues}; sin cambios en BBDD.'
+            elif solo_lectura:
+                etapa_lote = f'Prueba consultada: pedidos {pedidos_consultados}/{total_pedidos}; quedan {pendientes_despues}; sin cambios en BBDD.'
+            else:
+                etapa_lote = (
+                    f'Lote {numero_lote}/{total_lotes} guardado y confirmado en BBDD: '
+                    f'{pedidos_consultados}/{total_pedidos} pedidos consultados; '
+                    f'{registros_guardados} características guardadas; quedan {pendientes_despues}.'
+                )
+            report_progress(
+                5 + int((fin / total_pedidos) * 75),
+                etapa_lote,
+                pendientes_despues, total_pedidos,
+            )
 
         processed_local_orders = [
             order_by_normalized[normalizado]
@@ -6325,8 +6409,8 @@ def _ejecutar_sincronizacion_pedidos_sap_sin_bloqueo(documentos, origen, progres
             return jsonify({
                 'success': True,
                 'preview': True,
-                'mensaje': f'Muestra consultada: {len(requested_orders)} pedidos, sin cambios en SQL.',
-                'pedidos_consultados': len(requested_orders),
+                'mensaje': f'Muestra consultada: {total_pedidos} pedidos, sin cambios en SQL.',
+                'pedidos_consultados': total_pedidos,
                 'pedidos_procesados': len(processed_local_orders),
                 'registros_preparados': len(all_rows),
                 'orders': [
@@ -6364,7 +6448,7 @@ def _ejecutar_sincronizacion_pedidos_sap_sin_bloqueo(documentos, origen, progres
                 'modo_prueba': True,
                 'escritura_sql': False,
                 'mensaje': (
-                    f'Prueba SAP completada sin guardar en base de datos: '
+                f'Prueba SAP completada sin guardar en base de datos: '
                     f'{len(all_rows)} características preparadas para '
                     f'{len(processed_local_orders)} de {len(requested_orders)} pedidos.'
                 ),
@@ -6374,40 +6458,37 @@ def _ejecutar_sincronizacion_pedidos_sap_sin_bloqueo(documentos, origen, progres
             }), 200
 
         report_progress(
-            82,
-            f'Guardando características de {len(processed_local_orders)} pedidos…',
-            len(processed_local_orders),
-            len(processed_local_orders),
+            98,
+            f'Todos los grupos insertados en BBDD: {pedidos_consultados}/{total_pedidos} pedidos; quedan 0.',
+            0, total_pedidos,
         )
-        _guardar_caracteristicas_sap(processed_local_orders, all_rows, report_progress)
-
-        report_progress(98, 'Actualizando la vista de pedidos…', 0, len(processed_local_orders))
         logging.info(
-            '%s Sincronización completada (%s): %s pedidos procesados, %s filas guardadas.',
-            log_prefix, origen, len(processed_local_orders), len(all_rows)
+            '%s Sincronización completada (%s): %s pedidos procesados, %s filas guardadas en %s grupos.',
+            log_prefix, origen, len(processed_local_orders), registros_guardados, total_lotes,
         )
         return jsonify({
             'success': True,
             'mensaje': (
-                f'Sincronización completada: {len(all_rows)} características guardadas '
-                f'para {len(processed_local_orders)} de {len(requested_orders)} pedidos de {origen}.'
+                f'Sincronización completada: {registros_guardados} características guardadas '
+                f'para {len(processed_local_orders)} de {total_pedidos} pedidos de {origen} '
+                f'en grupos de hasta {SAP_ORDER_CHARS_BATCH_SIZE}.'
             ),
-            'pedidos_consultados': len(requested_orders),
+            'pedidos_consultados': total_pedidos,
             'pedidos_procesados': len(processed_local_orders),
-            'registros_guardados': len(all_rows),
+            'registros_guardados': registros_guardados,
         }), 200
     except requests.exceptions.Timeout:
         logging.exception('%s Timeout consultando SAP (%s).', log_prefix, origen)
-        return jsonify({'success': False, 'mensaje': 'SAP no respondió dentro del tiempo esperado.'}), 504
+        return jsonify({'success': False, 'mensaje': mensaje_con_progreso('SAP no respondió.') }), 504
     except requests.exceptions.RequestException as exc:
         logging.exception('%s Error HTTP consultando SAP (%s).', log_prefix, origen)
-        return jsonify({'success': False, 'mensaje': f'No se pudo consultar SAP: {exc}'}), 502
+        return jsonify({'success': False, 'mensaje': mensaje_con_progreso(f'No se pudo consultar SAP: {exc}') }), 502
     except ValueError as exc:
         logging.warning('%s Respuesta SAP inválida (%s): %s', log_prefix, origen, exc)
-        return jsonify({'success': False, 'mensaje': str(exc)}), 502
+        return jsonify({'success': False, 'mensaje': mensaje_con_progreso(str(exc))}), 502
     except Exception as exc:
         logging.exception('%s Error inesperado (%s).', log_prefix, origen)
-        return jsonify({'success': False, 'mensaje': f'Error al sincronizar pedidos con SAP: {exc}'}), 500
+        return jsonify({'success': False, 'mensaje': mensaje_con_progreso(f'Error al sincronizar pedidos con SAP: {exc}') }), 500
 
 
 @app.route('/api/sincronizar-pedidos-sap', methods=['POST'])
