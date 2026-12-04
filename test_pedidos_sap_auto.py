@@ -85,8 +85,33 @@ class PedidosSapAutoTests(unittest.TestCase):
         sync.assert_called_once()
         self.assertEqual(sync.call_args.args, (['1', '2'], 'automática'))
         self.assertIn('progress_callback', sync.call_args.kwargs)
+        self.assertIn('cancel_event', sync.call_args.kwargs)
         self.assertTrue(any('last_attempt_date' in sql for sql, _ in cursor.statements))
         self.assertEqual(cursor.statements[-1][1][0], 'SUCCESS')
+
+    def test_worker_records_cancelled_status(self):
+        cursor = FakeCursor(('00:00:00', 6))
+        with orders.app.app_context():
+            response = orders.jsonify({
+                'success': False,
+                'cancelled': True,
+                'mensaje': 'Consulta cancelada. Progreso parcial: 10/20 pedidos consultados.',
+            })
+
+        def fake_sync(*args, **kwargs):
+            self.assertIn('cancel_event', kwargs)
+            kwargs['cancel_event'].set()
+            return response, 200
+
+        with patch.object(orders, 'ConexionODBCCZ', return_value=FakeConnection(cursor)), \
+             patch.object(orders, '_cargar_pedidos_activos_para_sap', return_value=['1', '2']) as load, \
+             patch.object(orders, '_ejecutar_sincronizacion_pedidos_sap', side_effect=fake_sync), \
+             patch.object(orders.time, 'sleep', side_effect=StopIteration):
+            with self.assertRaises(StopIteration):
+                orders.auto_sync_pedidos_sap_loop()
+
+        load.assert_called_once_with(solo_nuevos=True)
+        self.assertEqual(cursor.statements[-1][1][0], 'CANCELLED')
 
     def test_incremental_loader_skips_orders_already_saved_in_database(self):
         cursor = FakeCursor()
@@ -96,6 +121,69 @@ class PedidosSapAutoTests(unittest.TestCase):
         self.assertIn('NOT EXISTS', sql)
         self.assertIn('OB.pedidos_exportados', sql)
         self.assertIn('TRY_CONVERT(BIGINT', sql)
+
+    def test_auto_sync_cancel_endpoint_sets_the_active_run_event(self):
+        slot = orders.datetime(2026, 12, 2, 14, 0)
+        event = orders.threading.Event()
+        cursor = FakeCursor((slot, 'RUNNING'))
+        with patch.object(orders, 'ConexionODBCCZ', return_value=FakeConnection(cursor)), \
+             patch.dict(orders.SAP_ORDER_CHARS_AUTO_CANCEL_EVENTS, {slot: event}, clear=True):
+            response = self.client.post('/api/pedidos-sap/configuracion-automatica/cancelar')
+        self.assertEqual(response.status_code, 202)
+        self.assertTrue(response.get_json()['success'])
+        self.assertTrue(event.is_set())
+        self.assertIn('last_status = N\'CANCELLING\'', cursor.statements[-1][0])
+
+    def test_cancel_stops_before_querying_the_next_batch(self):
+        cancel_event = orders.threading.Event()
+        queried_batches = []
+        stages = []
+
+        def fake_sap_response(*args, **kwargs):
+            documents = kwargs['json']['sales_documents']
+            queried_batches.append(documents)
+            response = Mock(status_code=200)
+            response.json.return_value = {
+                'success': True,
+                'processed_sales_documents': documents,
+                'rows': [
+                    {'sales_document': document, 'material': 'TEST',
+                     'characteristic_name': 'GRP_HSK_TYPE', 'characteristic_value': 'LH'}
+                    for document in documents
+                ],
+            }
+            return response
+
+        def record_progress(progress, stage, remaining, total):
+            stages.append(stage)
+            if stage.startswith('Lote 1/3 guardado y confirmado en BBDD'):
+                cancel_event.set()
+
+        with orders.app.app_context(), \
+             patch.object(orders, 'SAP_ORDER_CHARS_URL', 'https://sap.test/order-chars'), \
+             patch.object(orders, 'SAP_ORDER_CHARS_USER', 'test-user'), \
+             patch.object(orders, 'SAP_ORDER_CHARS_PASSWORD', 'test-password'), \
+             patch.object(orders, 'SAP_ORDER_CHARS_CLIENT', '100'), \
+             patch.object(orders, 'SAP_ORDER_CHARS_TEST_MODE', False), \
+             patch.object(orders, 'SAP_ORDER_CHARS_TEST_DRY_RUN', False), \
+             patch.object(orders.requests, 'post', side_effect=fake_sap_response), \
+             patch.object(orders, '_guardar_caracteristicas_sap') as writer:
+            response, status = orders._ejecutar_sincronizacion_pedidos_sap(
+                [str(index) for index in range(1, 22)],
+                'automática',
+                progress_callback=record_progress,
+                cancel_event=cancel_event,
+            )
+
+        result = response.get_json()
+        self.assertEqual(status, 200)
+        self.assertTrue(result['cancelled'])
+        self.assertEqual(len(queried_batches), 1)
+        self.assertEqual(len(queried_batches[0]), 10)
+        self.assertEqual(result['pedidos_consultados'], 10)
+        self.assertEqual(result['pedidos_pendientes'], 11)
+        writer.assert_called_once()
+        self.assertTrue(any('Cancelada' in stage or 'cancelada' in stage.lower() for stage in stages))
 
     def test_sap_dry_run_splits_101_orders_without_sql_write(self):
         batch_sizes = []

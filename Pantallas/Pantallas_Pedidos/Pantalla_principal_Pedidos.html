@@ -265,6 +265,36 @@
       color: #22324a;
     }
 
+    .imported-orders-date-range {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .imported-orders-date-field {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: #4d6581;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+
+    .imported-orders-date-field input {
+      padding: 9px 8px;
+      border: 1px solid #cdd9e6;
+      border-radius: 6px;
+      color: #22324a;
+      font: inherit;
+    }
+
+    .imported-orders-last-record {
+      margin-top: 6px;
+      color: #4d6581;
+      font-size: 14px;
+    }
+
     .imported-orders-table-wrapper {
       max-height: 430px;
       overflow: auto;
@@ -403,7 +433,7 @@
   <div id="configuracionSapAutomaticaModal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 1000; justify-content: center; align-items: center; padding: 20px;">
     <div style="background: white; border-radius: 8px; padding: 28px; width: min(480px, 100%); max-height: 90vh; overflow-y: auto;">
       <h2 data-translate-key="auto_sync_orders_title">Importación automática desde SAP</h2>
-      <p data-translate-key="auto_sync_orders_explanation">Los pedidos activos se consultan en SAP en grupos de 10. Cada grupo se valida y se guarda en BBDD antes de continuar con el siguiente.</p>
+      <p data-translate-key="auto_sync_orders_explanation">SAP busca los pedidos creados desde la última sincronización completada, con tres días de solapamiento. Solo se guardan las características especiales que aún no existen en BBDD.</p>
       <label style="display:block; margin-bottom: 14px;"><input id="autoSyncSapEnabled" type="checkbox"> <span data-translate-key="auto_sync_orders_enabled">Activar sincronización automática</span></label>
       <label for="autoSyncSapTime" data-translate-key="auto_sync_orders_time">Hora de inicio diaria</label>
       <input id="autoSyncSapTime" type="time" value="02:00" style="display:block; margin: 8px 0 16px; padding: 8px;">
@@ -424,7 +454,11 @@
           <span id="autoSyncSapProgressRemaining"></span>
           <span><span data-translate-key="auto_sync_orders_elapsed">Transcurrido</span>: <span id="autoSyncSapProgressElapsed">0 s</span></span>
         </div>
+        <div style="display:flex; justify-content:flex-end; margin-top:12px;">
+          <button type="button" id="autoSyncSapCancelRun" class="import-action-btn secondary" style="display:none;" onclick="cancelarConsultaAutoSap()" data-translate-key="auto_sync_orders_cancel">Cancelar consulta</button>
+        </div>
       </div>
+      <small data-translate-key="auto_sync_orders_cancel_note" style="display:block; color:#5f6f82; margin:0 0 12px;">Al cancelar, se esperará a que termine la petición SAP actual. Los lotes ya guardados se conservan.</small>
       <p id="autoSyncSapMessage" role="status" aria-live="polite"></p>
       <div style="display:flex; justify-content:flex-end; gap:10px;">
         <button type="button" class="import-action-btn secondary" onclick="cerrarConfiguracionSapAutomatica()" data-translate-key="sap_settings_cancel">Cancelar</button>
@@ -554,6 +588,7 @@
         <div>
           <strong data-translate-key="imported_orders_summary_label">Pedidos importados guardados en la tabla</strong>
           <div id="pedidosImportadosResumen" style="margin-top: 4px; color: #4d6581;">-</div>
+          <div id="pedidosImportadosUltimoRegistro" class="imported-orders-last-record" data-translate-key="imported_orders_last_loading">Último registro: cargando…</div>
         </div>
         <button id="refrescarPedidosImportadosBtn" onclick="cargarPedidosImportados()" class="import-action-btn primary">
           <span data-translate-key="button_refresh_imported_orders">Actualizar lista</span>
@@ -569,6 +604,16 @@
           data-translate-key-placeholder="imported_orders_search_placeholder"
           placeholder="Buscar pedido..."
         >
+        <div class="imported-orders-date-range" role="group" data-translate-key-title="imported_orders_delivery_date_filter">
+          <label class="imported-orders-date-field" for="pedidosImportadosFechaDesde">
+            <span data-translate-key="imported_orders_date_from">Desde</span>
+            <input id="pedidosImportadosFechaDesde" type="date" onchange="filtrarPedidosImportados()">
+          </label>
+          <label class="imported-orders-date-field" for="pedidosImportadosFechaHasta">
+            <span data-translate-key="imported_orders_date_to">Hasta</span>
+            <input id="pedidosImportadosFechaHasta" type="date" onchange="filtrarPedidosImportados()">
+          </label>
+        </div>
       </div>
 
       <div class="imported-orders-table-wrapper">
@@ -577,11 +622,12 @@
             <tr>
               <th data-translate-key="imported_orders_col_order">Orders</th>
               <th data-translate-key="imported_orders_col_origin">Origen</th>
+              <th data-translate-key="imported_orders_col_delivery_date">Delivery Date</th>
             </tr>
           </thead>
           <tbody id="pedidosImportadosTbody">
             <tr>
-              <td colspan="2" class="imported-orders-state" data-translate-key="imported_orders_loading">Cargando pedidos importados...</td>
+              <td colspan="3" class="imported-orders-state" data-translate-key="imported_orders_loading">Cargando pedidos importados...</td>
             </tr>
           </tbody>
         </table>
@@ -654,6 +700,7 @@
     function traducirEstadoAutoSyncSap(estado) {
       const claves = {
         RUNNING: 'auto_sync_status_running',
+        CANCELLING: 'auto_sync_status_cancelling',
         SUCCESS: 'auto_sync_status_success',
         ERROR: 'auto_sync_status_error',
         CANCELLED: 'auto_sync_status_cancelled'
@@ -663,6 +710,13 @@
 
     function traducirMensajeAutoSyncSap(mensaje) {
       if (!mensaje) return '';
+      const completadaDescubrimiento = mensaje.match(/^Sincronización completada: SAP revisó (\d+) pedidos de la ventana (.+)–(.+); (\d+) características nuevas insertadas sin borrar datos\.$/);
+      if (completadaDescubrimiento) {
+        return interpolarTraduccionAutoSync('auto_sync_message_discovery_completed', {
+          total: completadaDescubrimiento[1], from: completadaDescubrimiento[2],
+          to: completadaDescubrimiento[3], rows: completadaDescubrimiento[4]
+        });
+      }
       const completada = mensaje.match(/^Sincronización completada: (\d+) características guardadas para (\d+) de (\d+) pedidos de automática en grupos de hasta (\d+)\.$/);
       if (completada) {
         return interpolarTraduccionAutoSync('auto_sync_message_completed', {
@@ -674,9 +728,17 @@
       }
 
       const parcial = mensaje.match(/^(.+?) Progreso parcial: (\d+)\/(\d+) pedidos consultados; (\d+) características guardadas en BBDD; quedan (\d+) pedidos\.$/);
-      if (!parcial) return mensaje;
+      if (!parcial) {
+        if (mensaje === 'Consulta cancelada antes de iniciar la petición SAP.' || mensaje === 'Consulta cancelada de forma segura.') {
+          return getTranslation('auto_sync_message_cancelled');
+        }
+        return mensaje;
+      }
       let error = parcial[1];
       if (error === 'SAP no respondió.') error = getTranslation('auto_sync_message_sap_no_response');
+      else if (error === 'Consulta cancelada; no se iniciará el siguiente lote.' || /^Consulta cancelada; se descartó la respuesta del lote \d+\/\d+ sin guardarla\.$/.test(error)) {
+        error = getTranslation('auto_sync_message_cancelled');
+      }
       else if (error.startsWith('No se pudo consultar SAP: ')) {
         error = interpolarTraduccionAutoSync('auto_sync_message_sap_error', {
           error: error.slice('No se pudo consultar SAP: '.length)
@@ -706,7 +768,12 @@
     function traducirEtapaAutoSyncSap(etapa) {
       if (!etapa) return '';
       const etapaNormalizada = etapa.replace(/\.{3}$/, '…');
+      if (etapaNormalizada.startsWith('Consulta cancelada;')) {
+        return getTranslation('auto_sync_stage_cancelled');
+      }
       const reglas = [
+        [/^Consultando SAP por pedidos nuevos; la aplicación solo enviará fechas y cursor\.$/, 'auto_sync_stage_discovering_orders', {}],
+        [/^SAP: revisados (\d+)\/(\d+); insertando características nuevas, ventana (.+)–(.+)\.$/, 'auto_sync_stage_discovery_progress', { completed: 1, total: 2, from: 3, to: 4 }],
         [/^Leyendo pedidos activos de Omegas…$/, 'auto_sync_stage_reading_orders', {}],
         [/^Preparando consulta a SAP en grupos de (\d+) \((\d+) pedidos\)…$/, 'auto_sync_stage_preparing_auto', { batch: 1, total: 2 }],
         [/^Preparando (\d+) pedidos para consultar en grupos de (\d+)…$/, 'auto_sync_stage_preparing', { total: 1, batch: 2 }],
@@ -724,6 +791,8 @@
         [/^(?:Muestra|Prueba) consultada: pedidos (\d+)\/(\d+); quedan (\d+); sin cambios en BBDD\.$/, 'auto_sync_stage_read_only_done', { completed: 1, total: 2, remaining: 3 }],
         [/^Todos los grupos insertados en BBDD: (\d+)\/(\d+) pedidos; quedan (\d+)\.$/, 'auto_sync_stage_all_batches_saved', { completed: 1, total: 2, remaining: 3 }],
         [/^Sincronización completada$/, 'auto_sync_stage_complete', {}],
+        [/^Cancelación solicitada; se detendrá al terminar el lote en curso\.$/, 'auto_sync_stage_cancel_requested', {}],
+        [/^Sincronización cancelada$/, 'auto_sync_stage_cancelled', {}],
         [/^No hay pedidos nuevos para sincronizar; los pedidos activos ya tienen datos en BBDD\.$/, 'auto_sync_stage_no_new_orders', {}],
         [/^No hay pedidos activos para sincronizar\.$/, 'auto_sync_stage_no_active_orders', {}],
         [/^No hay pedidos activos para consultar en SAP\.$/, 'auto_sync_stage_no_active_orders', {}],
@@ -750,7 +819,7 @@
 
     function actualizarVistaProgresoAutoSap(config) {
       const estado = config.last_status || '';
-      const enCurso = estado === 'RUNNING';
+      const enCurso = estado === 'RUNNING' || estado === 'CANCELLING';
       autoSyncSapIsRunning = enCurso;
       const progreso = Math.max(0, Math.min(100, Number(config.last_progress) || 0));
       const panel = document.getElementById('autoSyncSapProgressPanel');
@@ -760,6 +829,7 @@
       const restantes = document.getElementById('autoSyncSapProgressRemaining');
       const elapsed = document.getElementById('autoSyncSapProgressElapsed');
       const lastRun = document.getElementById('autoSyncSapLastRun');
+      const cancelButton = document.getElementById('autoSyncSapCancelRun');
 
       autoSyncSapLastAttemptAt = config.last_attempt_at || null;
       lastRun.textContent = config.last_attempt_at
@@ -772,6 +842,11 @@
 
       stage.textContent = traducirEtapaAutoSyncSap(config.last_stage || '');
       spinner.style.display = enCurso ? 'inline-block' : 'none';
+      cancelButton.style.display = enCurso ? 'inline-flex' : 'none';
+      cancelButton.disabled = estado === 'CANCELLING';
+      cancelButton.textContent = getTranslation(estado === 'CANCELLING'
+        ? 'auto_sync_orders_cancelling'
+        : 'auto_sync_orders_cancel');
       barra.style.width = `${progreso}%`;
       barra.parentElement.setAttribute('role', 'progressbar');
       barra.parentElement.setAttribute('aria-valuemin', '0');
@@ -797,6 +872,27 @@
         if (response.ok && config.success) actualizarVistaProgresoAutoSap(config);
       } catch (error) {
         console.warn('No se pudo actualizar el progreso de la sincronización SAP.', error);
+      }
+    }
+
+    async function cancelarConsultaAutoSap() {
+      const boton = document.getElementById('autoSyncSapCancelRun');
+      const mensaje = document.getElementById('autoSyncSapMessage');
+      boton.disabled = true;
+      boton.textContent = getTranslation('auto_sync_orders_cancelling');
+      mensaje.textContent = getTranslation('auto_sync_orders_cancel_requested');
+      try {
+        const response = await fetch('/api/pedidos-sap/configuracion-automatica/cancelar', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' }
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.mensaje || getTranslation('auto_sync_orders_cancel_error'));
+        await refrescarEstadoAutoSyncSap();
+      } catch (error) {
+        mensaje.textContent = getTranslation('auto_sync_orders_cancel_error');
+        boton.disabled = false;
+        await refrescarEstadoAutoSyncSap();
       }
     }
 
@@ -879,13 +975,24 @@
         .replace(/'/g, '&#039;');
     }
 
+    function formatearFechaEntregaImportados(value) {
+      const match = String(value ?? '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (!match) return '';
+      const fecha = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+      const lang = (document.documentElement.lang || 'es').toLowerCase();
+      const locale = lang === 'cz' ? 'cs-CZ' : lang === 'en' ? 'en-GB' : 'es-ES';
+      return new Intl.DateTimeFormat(locale, {
+        year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC'
+      }).format(fecha);
+    }
+
     function renderPedidosImportados(rows) {
       const tbody = document.getElementById('pedidosImportadosTbody');
 
       if (!rows || rows.length === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="2" class="imported-orders-state">${getTranslation('imported_orders_empty')}</td>
+            <td colspan="3" class="imported-orders-state">${getTranslation('imported_orders_empty')}</td>
           </tr>
         `;
         return;
@@ -898,10 +1005,12 @@
           : origen === 'MANUAL'
             ? { key: 'imported_orders_source_manual', css: 'source-manual' }
             : { key: 'imported_orders_source_legacy', css: 'source-legacy' };
+        const fechaEntrega = formatearFechaEntregaImportados(row.delivery_date);
         return `
           <tr>
             <td>${escapeHtml(row.order)}</td>
             <td><span class="imported-order-source-badge ${badge.css}">${getTranslation(badge.key)}</span></td>
+            <td>${fechaEntrega ? escapeHtml(fechaEntrega) : '—'}</td>
           </tr>
         `;
       }).join('');
@@ -909,7 +1018,17 @@
 
     function filtrarPedidosImportados() {
       const searchValue = document.getElementById('pedidosImportadosSearch').value.trim().toLowerCase();
-      const filteredRows = pedidosImportadosRows.filter(row => String(row.order ?? '').toLowerCase().includes(searchValue));
+      const fechaDesde = document.getElementById('pedidosImportadosFechaDesde').value;
+      const fechaHasta = document.getElementById('pedidosImportadosFechaHasta').value;
+      const filteredRows = pedidosImportadosRows.filter(row => {
+        if (!String(row.order ?? '').toLowerCase().includes(searchValue)) return false;
+        if (!fechaDesde && !fechaHasta) return true;
+        const fechaEntrega = String(row.delivery_date || '').slice(0, 10);
+        if (!fechaEntrega) return false;
+        if (fechaDesde && fechaEntrega < fechaDesde) return false;
+        if (fechaHasta && fechaEntrega > fechaHasta) return false;
+        return true;
+      });
       renderPedidosImportados(filteredRows);
     }
 
@@ -919,6 +1038,7 @@
       const mensaje = document.getElementById('pedidosImportadosMensaje');
       const refreshBtn = document.getElementById('refrescarPedidosImportadosBtn');
       const searchInput = document.getElementById('pedidosImportadosSearch');
+      const ultimoRegistro = document.getElementById('pedidosImportadosUltimoRegistro');
       const originalText = refreshBtn.innerHTML;
 
       refreshBtn.disabled = true;
@@ -927,10 +1047,11 @@
       mensaje.innerHTML = '';
       tbody.innerHTML = `
         <tr>
-          <td colspan="2" class="imported-orders-state">${getTranslation('imported_orders_loading')}</td>
+          <td colspan="3" class="imported-orders-state">${getTranslation('imported_orders_loading')}</td>
         </tr>
       `;
       resumen.textContent = getTranslation('imported_orders_loading');
+      ultimoRegistro.textContent = getTranslation('imported_orders_last_loading');
 
       try {
         const response = await fetch('/api/pedidos-importados');
@@ -941,13 +1062,24 @@
         }
 
         pedidosImportadosRows = result.rows || [];
+        const ultimo = result.last_imported || pedidosImportadosRows[0] || null;
+        if (ultimo) {
+          const etiqueta = getTranslation('imported_orders_last_record');
+          const fechaEntrega = formatearFechaEntregaImportados(ultimo.delivery_date) || getTranslation('imported_orders_delivery_missing');
+          ultimoRegistro.textContent = etiqueta
+            .replace('{order}', String(ultimo.order ?? '—'))
+            .replace('{date}', fechaEntrega);
+        } else {
+          ultimoRegistro.textContent = getTranslation('imported_orders_last_empty');
+        }
         filtrarPedidosImportados();
         resumen.textContent = `${getTranslation('imported_orders_count_prefix')} ${result.total || 0}`;
       } catch (error) {
         pedidosImportadosRows = [];
+        ultimoRegistro.textContent = getTranslation('imported_orders_error_default');
         tbody.innerHTML = `
           <tr>
-            <td colspan="2" class="imported-orders-state">${getTranslation('imported_orders_error_default')}</td>
+            <td colspan="3" class="imported-orders-state">${getTranslation('imported_orders_error_default')}</td>
           </tr>
         `;
         resumen.textContent = getTranslation('imported_orders_error_default');
@@ -965,6 +1097,8 @@
     function abrirModalPedidosImportados() {
       document.getElementById('pedidosImportadosModal').style.display = 'flex';
       document.getElementById('pedidosImportadosSearch').value = '';
+      document.getElementById('pedidosImportadosFechaDesde').value = '';
+      document.getElementById('pedidosImportadosFechaHasta').value = '';
       cargarPedidosImportados();
     }
 

@@ -4,14 +4,15 @@
 
 La pantalla de Omegas ofrece dos opciones:
 
-- **Sincronizar pedidos con SAP** toma los `NumeroPedido` actualmente guardados en `OB.PedidosCabecera`, los envía a SAP y guarda la última instantánea de las características relevantes en `OB.pedidos_exportados`.
+- **Sincronización automática SAP** no envía una lista de pedidos. El servicio ABAP descubre documentos por fecha de creación y pagina con un cursor. La aplicación guarda solo características SAP que todavía no existan; no modifica `OB.PedidosCabecera` ni `OB.PedidosLineas`, que siguen alimentándose desde MAPEX.
+- **Sincronizar pedidos con SAP** (operación manual por lista) conserva el envío de `NumeroPedido` concretos al servicio.
 - **Sincronizar lista de pedidos** recibe un Excel `.xlsx` o CSV del usuario, extrae los números de pedido y consulta solo esos documentos en SAP. Reconoce encabezados como `Doc.vtas`, `Sales document`, `Pedido`, `NumeroPedido` o `VBELN`; también acepta una lista sin encabezado en la primera columna.
 
 Ambas opciones comparten la consulta, validación y persistencia de características. La opción con archivo evita consultar pedidos que no están en la lista proporcionada.
 
 El botón de archivo envía `multipart/form-data` al endpoint Omegas `/api/sincronizar-pedidos-sap-archivo`, en el campo `archivo`. Se admiten `.xlsx` y `.csv`; la cabecera del pedido puede ser `Doc.vtas`, `Sales document`, `Pedido`, `NumeroPedido` o `VBELN`. Si no reconoce una cabecera, toma los valores de la primera columna. Los duplicados se eliminan antes de consultar SAP.
 
-El backend envía los pedidos activos a SAP en grupos de hasta 10, sin timeout HTTP. Valida cada respuesta y guarda ese grupo en una transacción SQL antes de consultar el siguiente. Si un grupo falla, los grupos ya guardados permanecen en BBDD y el estado indica el avance y los pedidos pendientes. Para los pedidos que SAP confirma como existentes, la transacción sustituye sus filas anteriores por la respuesta nueva, de modo que características que hayan desaparecido o cambiado no queden obsoletas.
+El backend automático envía a SAP una ventana de fechas y un cursor, no números de pedido. SAP devuelve páginas de hasta 10 documentos y sus características; la aplicación inserta las filas nuevas en BBDD sin borrar ni sustituir filas anteriores. El punto de control de fecha avanza solo al completar todas las páginas; si una consulta falla o se cancela, se conserva para reintentar con solapamiento de tres días.
 
 No se modifica el reporte `ZSDR_ORDCHAR`. El nuevo endpoint lee `VBAK`/`VBAP` por los `VBELN` recibidos y usa `VC_I_GET_CONFIGURATION`, como el reporte existente. El resultado tiene solo estas cuatro columnas: pedido, material, nombre de característica y valor.
 
@@ -25,13 +26,33 @@ Se replica el criterio de `es_caracteristica_relevante` de `/api/importar-pedido
 
 La validación se aplica tanto en el handler ABAP como en el backend Omegas.
 
-## Contrato HTTP
+## Contrato HTTP automático (descubrimiento)
+
+- Método: `POST`
+- Content-Type: `application/json`
+- El cliente envía `created_from`, `created_to` (`YYYYMMDD`), `after_sales_document` (cursor opcional) y `page_size` (máximo 10); no envía pedidos.
+- El servicio selecciona `VBAK-VBELN` por `VBAK-ERDAT`, pagina de forma ordenada por `VBELN` y lee sus posiciones en `VBAP`.
+
+Petición:
+
+```json
+{
+  "created_from": "20261130",
+  "created_to": "20261203",
+  "after_sales_document": "",
+  "page_size": 10
+}
+```
+
+La respuesta conserva las cuatro columnas que consume la importación manual: pedido, material, nombre de característica y valor. Añade `total_sales_documents`, `has_more` y `next_sales_document` para paginar sin saltos. El método ABAP actualizado está en `docs/abap/ZCL_OMEGAS_ORDER_CHARS_DISCOVERY.abap`; también mantiene compatibilidad con el contrato manual `sales_documents`.
+
+## Contrato HTTP manual (lista de documentos)
 
 - Método: `POST`
 - Nodo ICF que has creado en PRE bajo `bc`: `/sap/bc/ZZWS_ORDER_CHAR`
 - Content-Type: `application/json`
 - Autenticación: la configurada para el nodo ICF; Omegas envía Basic Auth si el perfil activo tiene usuario y contraseña.
-- Máximo: 10 pedidos por petición SAP; cada grupo se persiste antes de avanzar.
+- Máximo: 10 pedidos por petición SAP.
 
 Petición:
 
@@ -59,7 +80,7 @@ Respuesta exitosa:
 }
 ```
 
-`processed_sales_documents` contiene solo pedidos que se han encontrado en `VBAK`/`VBAP`. El backend usa esta lista para reemplazar filas guardadas únicamente cuando SAP confirmó que el pedido existe.
+`processed_sales_documents` contiene los documentos encontrados en `VBAK`; `rows` contiene solo posiciones configuradas de `VBAP`. En el modo automático, la aplicación usa las filas para insertar únicamente características que todavía no existen. En modo manual por lista conserva el comportamiento del flujo manual configurado.
 
 ## Pasos para crear el objeto en SAP PRE
 
@@ -133,7 +154,9 @@ PRE y QUA permiten consultar SAP e importar las características recibidas en `O
 
 La importación automática usa una hora de inicio local y un intervalo entero de 1 a 24 horas. Por ejemplo, inicio a las 05:00 e intervalo de 6 horas programa las consultas a las 05:00, 11:00, 17:00 y 23:00. El script idempotente `SQL/ADD_PEDIDOS_SAP_AUTO_SYNC.sql` añade el intervalo y el identificador de cada turno a instalaciones existentes.
 
-La tarea automática selecciona solo pedidos activos que aún no tengan filas en `OB.pedidos_exportados`, comparando el número de pedido con y sin ceros iniciales. Los pedidos ya importados no se vuelven a consultar automáticamente; la sincronización manual conserva su selección actual.
+La tarea automática consulta desde la última fecha completada menos tres días hasta la fecha actual. Esto repite una ventana solapada para recuperar pedidos tras retrasos o errores; las inserciones son idempotentes por pedido, material y nombre de característica. El punto de control se actualiza al finalizar todas las páginas. El primer arranque consulta los últimos tres días. La ventana no detecta cambios de configuración en pedidos cuya fecha de creación quede fuera del solapamiento.
+
+El modal permite solicitar la cancelación. La petición SAP ya iniciada debe terminar; si el guardado del grupo ya comenzó, esa transacción se completa. Después no se consulta el siguiente grupo y los grupos previamente confirmados permanecen en la tabla.
 
 ## Límites de verificación
 
