@@ -28,6 +28,7 @@ BEGIN
         last_attempt_date DATE NULL,
         last_attempt_slot DATETIME2(0) NULL,
         last_attempt_at DATETIME2(0) NULL,
+        last_heartbeat_at DATETIME2(0) NULL,
         last_finished_at DATETIME2(0) NULL,
         last_status NVARCHAR(20) NULL,
         last_message NVARCHAR(1000) NULL,
@@ -45,6 +46,10 @@ IF COL_LENGTH(N'OB.PedidosSapSyncConfig', N'intervalo_horas') IS NULL
 
 IF COL_LENGTH(N'OB.PedidosSapSyncConfig', N'last_attempt_slot') IS NULL
     ALTER TABLE OB.PedidosSapSyncConfig ADD last_attempt_slot DATETIME2(0) NULL;
+
+/* Heartbeat para que el planificador libere ejecuciones cuyo proceso murió. */
+IF COL_LENGTH(N'OB.PedidosSapSyncConfig', N'last_heartbeat_at') IS NULL
+    ALTER TABLE OB.PedidosSapSyncConfig ADD last_heartbeat_at DATETIME2(0) NULL;
 
 IF COL_LENGTH(N'OB.PedidosSapSyncConfig', N'last_progress') IS NULL
     ALTER TABLE OB.PedidosSapSyncConfig ADD last_progress TINYINT NULL;

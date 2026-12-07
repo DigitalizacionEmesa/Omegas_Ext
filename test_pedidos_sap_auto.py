@@ -71,47 +71,145 @@ class PedidosSapAutoTests(unittest.TestCase):
         self.assertTrue(response.get_json()['enabled'])
         self.assertEqual(cursor.statements[0][1], (1, '02:30', 6))
 
-    def test_worker_claims_once_and_records_result(self):
-        cursor = FakeCursor(('00:00:00', 6))
+    def test_worker_calls_discovery_with_claimed_slot_and_records_result(self):
+        cursor = FakeCursor(('00:00:00', 6, None, None))
         with orders.app.app_context():
-            response = orders.jsonify({'success': True, 'mensaje': 'Guardados 2 pedidos.'})
+            response = orders.jsonify({'success': True, 'mensaje': 'Sync completa.'})
         with patch.object(orders, 'ConexionODBCCZ', return_value=FakeConnection(cursor)), \
-             patch.object(orders, '_cargar_pedidos_activos_para_sap', return_value=['1', '2']) as load, \
-             patch.object(orders, '_ejecutar_sincronizacion_pedidos_sap', return_value=(response, 200)) as sync, \
+             patch.object(orders, '_ejecutar_sincronizacion_pedidos_sap_descubierta_sin_bloqueo',
+                          return_value=(response, 200)) as sync, \
              patch.object(orders.time, 'sleep', side_effect=StopIteration):
             with self.assertRaises(StopIteration):
                 orders.auto_sync_pedidos_sap_loop()
-        load.assert_called_once_with(solo_nuevos=True)
         sync.assert_called_once()
-        self.assertEqual(sync.call_args.args, (['1', '2'], 'automática'))
         self.assertIn('progress_callback', sync.call_args.kwargs)
         self.assertIn('cancel_event', sync.call_args.kwargs)
+        self.assertIsNotNone(sync.call_args.kwargs['slot_programado'])
         self.assertTrue(any('last_attempt_date' in sql for sql, _ in cursor.statements))
         self.assertEqual(cursor.statements[-1][1][0], 'SUCCESS')
 
-    def test_worker_records_cancelled_status(self):
-        cursor = FakeCursor(('00:00:00', 6))
+    def test_worker_preserves_cancelled_status_for_discovery(self):
+        cursor = FakeCursor(('00:00:00', 6, None, None))
         with orders.app.app_context():
             response = orders.jsonify({
-                'success': False,
-                'cancelled': True,
-                'mensaje': 'Consulta cancelada. Progreso parcial: 10/20 pedidos consultados.',
+                'success': False, 'cancelled': True,
+                'mensaje': 'Consulta cancelada; queda pendiente la ventana actual.',
             })
 
-        def fake_sync(*args, **kwargs):
-            self.assertIn('cancel_event', kwargs)
+        def fake_sync(**kwargs):
             kwargs['cancel_event'].set()
             return response, 200
 
         with patch.object(orders, 'ConexionODBCCZ', return_value=FakeConnection(cursor)), \
-             patch.object(orders, '_cargar_pedidos_activos_para_sap', return_value=['1', '2']) as load, \
-             patch.object(orders, '_ejecutar_sincronizacion_pedidos_sap', side_effect=fake_sync), \
+             patch.object(orders, '_ejecutar_sincronizacion_pedidos_sap_descubierta_sin_bloqueo',
+                          side_effect=fake_sync), \
              patch.object(orders.time, 'sleep', side_effect=StopIteration):
             with self.assertRaises(StopIteration):
                 orders.auto_sync_pedidos_sap_loop()
-
-        load.assert_called_once_with(solo_nuevos=True)
         self.assertEqual(cursor.statements[-1][1][0], 'CANCELLED')
+
+    def test_watchdog_marks_only_stale_running_sync_as_recovered(self):
+        cursor = FakeCursor()
+        slot = orders.datetime(2026, 12, 7, 8, 44)
+        self.assertTrue(orders._recuperar_sync_pedidos_sap_abandonada(cursor, slot))
+        sql, params = cursor.statements[0]
+        self.assertIn('COALESCE(last_heartbeat_at, last_attempt_at)', sql)
+        self.assertIn("last_status IN (N'RUNNING', N'CANCELLING')", sql)
+        self.assertEqual(params, (slot, orders.SAP_ORDER_CHARS_STALE_AFTER_SECONDS))
+
+    def test_manual_sync_returns_immediately_when_another_sync_holds_the_lock(self):
+        orders.SAP_ORDER_CHARS_EXECUTION_LOCK.acquire()
+        try:
+            with orders.app.app_context(), \
+                 patch.object(orders, '_ejecutar_sincronizacion_pedidos_sap_sin_bloqueo') as run_sync:
+                response, status = orders._ejecutar_sincronizacion_pedidos_sap(['1'], 'manual')
+            self.assertEqual(status, 409)
+            self.assertIn('sincronización SAP en curso', response.get_json()['mensaje'])
+            run_sync.assert_not_called()
+        finally:
+            orders.SAP_ORDER_CHARS_EXECUTION_LOCK.release()
+
+    def test_scheduler_returns_every_missed_slot_in_order_across_days(self):
+        inicio = orders.datetime(2026, 12, 2, 5, 0)
+        ahora = orders.datetime(2026, 12, 3, 10, 0)
+        first = orders._siguiente_turno_pedidos_sap(ahora, inicio.time(), 4, inicio)
+        self.assertEqual(first, orders.datetime(2026, 12, 2, 9, 0))
+        second = orders._siguiente_turno_pedidos_sap(ahora, inicio.time(), 4, first)
+        self.assertEqual(second, orders.datetime(2026, 12, 2, 13, 0))
+        slots = [first, second]
+        while slots[-1] != orders.datetime(2026, 12, 3, 9, 0):
+            slots.append(orders._siguiente_turno_pedidos_sap(
+                ahora, inicio.time(), 4, slots[-1]
+            ))
+        self.assertEqual(slots[-1], orders.datetime(2026, 12, 3, 9, 0))
+        self.assertEqual(len(slots), 7)
+
+    def test_discovered_sync_finishes_all_pages_and_advances_checkpoint_once(self):
+        cursor = FakeCursor((None,))
+        pages = [
+            {'success': True, 'processed_sales_documents': ['0001'],
+             'rows': [{'sales_document': '0001', 'material': 'M1',
+                       'characteristic_name': 'GRP_HSK_TYPE', 'characteristic_value': 'LH'}],
+             'has_more': True, 'next_sales_document': '0001', 'total_sales_documents': 2},
+            {'success': True, 'processed_sales_documents': ['0002'],
+             'rows': [{'sales_document': '0002', 'material': 'M2',
+                       'characteristic_name': 'GRP_HSK_TYPE', 'characteristic_value': 'RH'}],
+             'has_more': False, 'next_sales_document': '', 'total_sales_documents': 0},
+        ]
+        responses = []
+        for page in pages:
+            response = Mock(status_code=200, ok=True, content=b'{}', text='{}')
+            response.json.return_value = page
+            responses.append(response)
+        with orders.app.app_context(), \
+             patch.object(orders, 'SAP_ORDER_CHARS_URL', 'https://sap.test/order-chars'), \
+             patch.object(orders, 'SAP_ORDER_CHARS_USER', 'test-user'), \
+             patch.object(orders, 'SAP_ORDER_CHARS_PASSWORD', 'test-password'), \
+             patch.object(orders, 'SAP_ORDER_CHARS_CLIENT', '100'), \
+             patch.object(orders, 'SAP_ORDER_CHARS_ENVIRONMENT', 'QUA'), \
+             patch.object(orders, 'SAP_ORDER_CHARS_TEST_MODE', False), \
+             patch.object(orders, 'SAP_ORDER_CHARS_TEST_DRY_RUN', False), \
+             patch.object(orders, 'ConexionODBCCZ', return_value=FakeConnection(cursor)), \
+             patch.object(orders.requests, 'post', side_effect=responses) as post, \
+             patch.object(orders, '_insertar_caracteristicas_sap_nuevas', side_effect=[1, 1]) as insert:
+            response, status = orders._ejecutar_sincronizacion_pedidos_sap_descubierta_sin_bloqueo(
+                slot_programado=orders.datetime(2026, 12, 4, 5, 0)
+            )
+        result = response.get_json()
+        self.assertEqual(status, 200)
+        self.assertTrue(result['success'])
+        self.assertEqual(result['pedidos_consultados'], 2)
+        self.assertEqual(result['registros_guardados'], 2)
+        self.assertEqual(post.call_count, 2)
+        self.assertEqual(post.call_args_list[0].kwargs['timeout'], orders.SAP_ORDER_CHARS_HTTP_TIMEOUT)
+        self.assertNotIn('sales_documents', post.call_args_list[0].kwargs['json'])
+        self.assertEqual(post.call_args_list[0].kwargs['json']['page_size'], 10)
+        self.assertEqual(post.call_args_list[1].kwargs['json']['after_sales_document'], '0001')
+        self.assertEqual(insert.call_count, 2)
+        self.assertTrue(any('last_successful_sap_scan_date' in sql for sql, _ in cursor.statements))
+
+    def test_discovered_sync_logs_sap_error_body_and_does_not_advance_checkpoint(self):
+        cursor = FakeCursor((None,))
+        response_sap = Mock(status_code=400, ok=False, content=b'old ABAP contract',
+                            text='old ABAP contract')
+        response_sap.raise_for_status.side_effect = orders.requests.HTTPError('400 Bad Request')
+        with orders.app.app_context(), \
+             patch.object(orders, 'SAP_ORDER_CHARS_URL', 'https://sap.test/order-chars'), \
+             patch.object(orders, 'SAP_ORDER_CHARS_USER', 'test-user'), \
+             patch.object(orders, 'SAP_ORDER_CHARS_PASSWORD', 'test-password'), \
+             patch.object(orders, 'SAP_ORDER_CHARS_CLIENT', '100'), \
+             patch.object(orders, 'SAP_ORDER_CHARS_TEST_MODE', False), \
+             patch.object(orders, 'SAP_ORDER_CHARS_TEST_DRY_RUN', False), \
+             patch.object(orders, 'ConexionODBCCZ', return_value=FakeConnection(cursor)), \
+             patch.object(orders.requests, 'post', return_value=response_sap):
+            with self.assertLogs(level='ERROR') as captured:
+                result, status = orders._ejecutar_sincronizacion_pedidos_sap_descubierta_sin_bloqueo()
+        self.assertEqual(status, 502)
+        self.assertIn('old ABAP contract', result.get_json()['mensaje'])
+        self.assertIn('SAP-HTTP-ERROR', '\n'.join(captured.output))
+        self.assertIn('old ABAP contract', '\n'.join(captured.output))
+        self.assertFalse(any('last_successful_sap_scan_date' in sql and sql.lstrip().startswith('UPDATE')
+                             for sql, _ in cursor.statements))
 
     def test_incremental_loader_skips_orders_already_saved_in_database(self):
         cursor = FakeCursor()
@@ -254,11 +352,12 @@ class PedidosSapAutoTests(unittest.TestCase):
              patch.object(orders, 'SAP_ORDER_CHARS_PASSWORD', 'test-password'), \
              patch.object(orders, 'SAP_ORDER_CHARS_CLIENT', '100'), \
              patch.object(orders, 'SAP_ORDER_CHARS_TEST_MODE', False), \
-             patch.object(orders.requests, 'post', return_value=response_sap), \
+             patch.object(orders.requests, 'post', return_value=response_sap) as post, \
              patch.object(orders, '_guardar_caracteristicas_sap') as writer:
             response, status = orders._ejecutar_sincronizacion_pedidos_sap(['36038'], 'test-QUA')
         self.assertEqual(status, 200)
         self.assertTrue(response.get_json()['success'])
+        self.assertEqual(post.call_args.kwargs['timeout'], orders.SAP_ORDER_CHARS_HTTP_TIMEOUT)
         writer.assert_called_once()
 
 

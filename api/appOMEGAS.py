@@ -169,6 +169,8 @@ SAP_ORDER_CHARS_EXECUTION_LOCK = threading.Lock()
 SAP_ORDER_CHARS_AUTO_CANCEL_EVENTS = {}
 SAP_ORDER_CHARS_AUTO_CANCEL_LOCK = threading.Lock()
 SAP_ORDER_CHARS_AUTO_POLL_SECONDS = 30
+SAP_ORDER_CHARS_HTTP_TIMEOUT = (15, 300)  # conexión, lectura por página (5 min)
+SAP_ORDER_CHARS_STALE_AFTER_SECONDS = 900  # 15 min sin heartbeat => ejecución abandonada
 # Modo temporal de prueba local: consulta solo 20 pedidos y nunca escribe en SQL.
 # Desactivar estas constantes cuando el servicio SAP se valide para la sincronización completa.
 SAP_ORDER_CHARS_TEST_MODE = False
@@ -5996,111 +5998,193 @@ def _actualizar_estado_auto_sync_pedidos_sap(slot_programado, progreso, etapa, t
         conn.cursor().execute("""
             UPDATE OB.PedidosSapSyncConfig
             SET last_progress = ?, last_stage = ?,
-                last_total_orders = ?, last_remaining_orders = ?
+                last_total_orders = ?, last_remaining_orders = ?,
+                last_heartbeat_at = SYSUTCDATETIME()
             WHERE id = 1 AND last_attempt_slot = ? AND last_status = N'RUNNING'
         """, (progreso, str(etapa)[:300], total, pendientes, slot_programado))
 
 
-def auto_sync_pedidos_sap_loop():
-    """Reclama cada turno programado en SQL para evitar ejecuciones duplicadas."""
-    while True:
-        try:
-            ahora = datetime.now()  # Hora local del servidor de Omegas.
-            slot_programado = None
-            with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
-                cursor = conn.cursor()
-                cursor.execute("""
-                    SELECT hora, intervalo_horas
-                    FROM OB.PedidosSapSyncConfig
-                    WHERE id = 1 AND enabled = 1
-                """)
-                config = cursor.fetchone()
-                if config:
-                    hora_inicio = config[0]
-                    if isinstance(hora_inicio, str):
-                        hora_inicio = datetime.strptime(hora_inicio, '%H:%M:%S').time()
-                    inicio_hoy = datetime.combine(ahora.date(), hora_inicio)
-                    if ahora >= inicio_hoy:
-                        intervalo_horas = max(1, min(24, int(config[1] or 6)))
-                        turnos_transcurridos = int((ahora - inicio_hoy).total_seconds() // (intervalo_horas * 3600))
-                        slot_programado = inicio_hoy + timedelta(hours=turnos_transcurridos * intervalo_horas)
-                if slot_programado is not None:
-                    cursor.execute("""
-                        UPDATE OB.PedidosSapSyncConfig
-                        SET last_attempt_date = ?, last_attempt_slot = ?,
-                            last_attempt_at = SYSUTCDATETIME(),
-                            last_status = N'RUNNING', last_message = NULL,
-                            last_progress = 0, last_stage = N'Preparando descubrimiento de pedidos en SAP…',
-                            last_total_orders = NULL, last_remaining_orders = NULL
-                        WHERE id = 1 AND enabled = 1
-                          AND (last_attempt_slot IS NULL OR last_attempt_slot < ?)
-                    """, (ahora.date(), slot_programado, slot_programado))
-                    claimed = cursor.rowcount == 1
-                else:
-                    claimed = False
-            if claimed:
-                cancel_event = threading.Event()
-                with SAP_ORDER_CHARS_AUTO_CANCEL_LOCK:
-                    SAP_ORDER_CHARS_AUTO_CANCEL_EVENTS[slot_programado] = cancel_event
-                cancelled = False
-                try:
-                    with app.app_context():
-                        if cancel_event.is_set():
-                            cancelled = True
-                            ok = False
-                            message = 'Consulta cancelada antes de iniciar la petición SAP.'
-                        else:
-                            _actualizar_estado_auto_sync_pedidos_sap(
-                                slot_programado, 3,
-                'Consultando SAP por pedidos nuevos; la aplicación solo enviará fechas y cursor.',
-                                None, None,
-                            )
-                            response, status = _ejecutar_sincronizacion_pedidos_sap_descubierta(
-                                progress_callback=lambda progreso, etapa, pendientes, total_fase=None: (
-                                    _actualizar_estado_auto_sync_pedidos_sap(
-                                        slot_programado, progreso, etapa,
-                                        total_fase, pendientes,
-                                    )
-                                ),
-                                cancel_event=cancel_event,
-                            )
-                            result = response.get_json() or {}
-                            cancelled = bool(result.get('cancelled'))
-                            ok = status < 400 and bool(result.get('success'))
-                            message = result.get('mensaje') or 'Sin resultado de SAP.'
-                except Exception:
-                    logging.exception('[SYNC-PEDIDOS-SAP] Falló la ejecución automática.')
-                    cancelled = cancel_event.is_set()
-                    ok, message = False, (
-                        'Consulta cancelada de forma segura.' if cancelled
-                        else 'Error ejecutando el descubrimiento y la sincronización SAP.'
-                    )
-                finally:
-                    with SAP_ORDER_CHARS_AUTO_CANCEL_LOCK:
-                        SAP_ORDER_CHARS_AUTO_CANCEL_EVENTS.pop(slot_programado, None)
+def _recuperar_sync_pedidos_sap_abandonada(cursor, slot_programado):
+    """Libera una ejecución sin heartbeat; la ventana se volverá a consultar en el siguiente turno."""
+    cursor.execute("""
+        UPDATE OB.PedidosSapSyncConfig
+        SET last_status = N'ERROR',
+            last_message = N'Ejecución recuperada: no hubo actividad durante 15 minutos. El punto de control se conserva.',
+            last_stage = N'Ejecución interrumpida recuperada por el watchdog; pendiente del siguiente turno.',
+            last_finished_at = SYSUTCDATETIME(),
+            last_heartbeat_at = NULL
+        WHERE id = 1 AND last_attempt_slot = ?
+          AND last_status IN (N'RUNNING', N'CANCELLING')
+          AND (
+              COALESCE(last_heartbeat_at, last_attempt_at) IS NULL
+              OR COALESCE(last_heartbeat_at, last_attempt_at) <
+                 DATEADD(SECOND, -?, SYSUTCDATETIME())
+          )
+    """, (slot_programado, SAP_ORDER_CHARS_STALE_AFTER_SECONDS))
+    return cursor.rowcount == 1
 
-                estado_final = 'CANCELLED' if cancelled else 'SUCCESS' if ok else 'ERROR'
-                try:
-                    with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
-                        conn.cursor().execute("""
+
+def _siguiente_turno_pedidos_sap(ahora, hora_inicio, intervalo_horas, ultimo_turno):
+    """Devuelve el turno vencido más antiguo que todavía no se ha intentado."""
+    intervalo_horas = max(1, min(24, int(intervalo_horas or 6)))
+    fecha = ultimo_turno.date() if ultimo_turno else ahora.date()
+    despues_de = ultimo_turno
+
+    while fecha <= ahora.date():
+        inicio_dia = datetime.combine(fecha, hora_inicio)
+        fin_dia = inicio_dia + timedelta(days=1)
+        slot = inicio_dia
+        while slot < fin_dia:
+            if (despues_de is None or slot > despues_de) and slot <= ahora:
+                return slot
+            slot += timedelta(hours=intervalo_horas)
+        fecha += timedelta(days=1)
+        despues_de = None
+    return None
+
+
+def auto_sync_pedidos_sap_loop():
+    """Procesa turnos vencidos secuencialmente y recupera ejecuciones abandonadas."""
+    while True:
+        lock_adquirido = False
+        error_de_programacion = False
+        try:
+            # No consumir el turno si una importación manual está ocupando este proceso.
+            if not SAP_ORDER_CHARS_EXECUTION_LOCK.acquire(blocking=False):
+                logging.info('[SYNC-PEDIDOS-SAP][DIFERIDO] Lock ocupado; el turno sigue pendiente.')
+            else:
+                lock_adquirido = True
+                ahora = datetime.now()  # Hora local del servidor de Omegas.
+                slot_programado = None
+                with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
+                    cursor = conn.cursor()
+                    cursor.execute("""
+                        SELECT hora, intervalo_horas, last_attempt_slot, last_status,
+                               last_attempt_at, last_heartbeat_at
+                        FROM OB.PedidosSapSyncConfig
+                        WHERE id = 1 AND enabled = 1
+                    """)
+                    config = cursor.fetchone()
+                    if config:
+                        hora_inicio = config[0]
+                        if isinstance(hora_inicio, str):
+                            hora_inicio = datetime.strptime(hora_inicio, '%H:%M:%S').time()
+                        ultima_ejecucion = config[2]
+                        estado_actual = str(config[3] or '').upper()
+                        if estado_actual in ('RUNNING', 'CANCELLING'):
+                            recuperada = _recuperar_sync_pedidos_sap_abandonada(cursor, ultima_ejecucion)
+                            if recuperada:
+                                logging.error(
+                                    '[SYNC-PEDIDOS-SAP][WATCHDOG] Recuperada ejecución sin heartbeat; '
+                                    'slot=%s antiguedad_max_s=%s; checkpoint conservado.',
+                                    ultima_ejecucion, SAP_ORDER_CHARS_STALE_AFTER_SECONDS,
+                                )
+                                estado_actual = 'ERROR'
+                            else:
+                                logging.info(
+                                    '[SYNC-PEDIDOS-SAP][EN-CURSO] slot=%s heartbeat=%s; no se inicia otro turno.',
+                                    ultima_ejecucion, config[5] or config[4],
+                                )
+                        if estado_actual not in ('RUNNING', 'CANCELLING'):
+                            slot_programado = _siguiente_turno_pedidos_sap(
+                                ahora, hora_inicio, config[1], ultima_ejecucion
+                            )
+                    if slot_programado is not None:
+                        cursor.execute("""
                             UPDATE OB.PedidosSapSyncConfig
-                            SET last_status = ?, last_message = ?, last_finished_at = SYSUTCDATETIME(),
-                                last_progress = CASE WHEN ? = 1 THEN 100 ELSE last_progress END,
-                                last_stage = CASE
-                                    WHEN ? = N'SUCCESS' THEN N'Sincronización completada'
-                                    WHEN ? = N'CANCELLED' THEN N'Sincronización cancelada'
-                                    ELSE COALESCE(last_stage, N'Sincronización finalizada con error')
-                                END,
-                                last_remaining_orders = CASE WHEN ? = 1 THEN 0 ELSE last_remaining_orders END
-                            WHERE id = 1 AND last_attempt_slot = ?
-                        """, (
-                            estado_final, str(message)[:1000], int(ok), estado_final,
-                            estado_final, int(ok), slot_programado,
-                        ))
-                except Exception:
-                    logging.exception('[SYNC-PEDIDOS-SAP] No se pudo guardar el resultado automático.')
+                            SET last_attempt_date = ?, last_attempt_slot = ?,
+                                last_attempt_at = SYSUTCDATETIME(), last_heartbeat_at = SYSUTCDATETIME(),
+                                last_status = N'RUNNING', last_message = NULL,
+                                last_progress = 0, last_stage = N'Preparando descubrimiento de pedidos en SAP…',
+                                last_total_orders = NULL, last_remaining_orders = NULL
+                            WHERE id = 1 AND enabled = 1
+                              AND (last_attempt_slot IS NULL OR last_attempt_slot < ?)
+                              AND COALESCE(last_status, N'') NOT IN (N'RUNNING', N'CANCELLING')
+                        """, (slot_programado.date(), slot_programado, slot_programado))
+                        claimed = cursor.rowcount == 1
+                    else:
+                        claimed = False
+
+                if claimed:
+                    logging.info(
+                        '[SYNC-PEDIDOS-SAP][TURNO] Inicio slot=%s perfil=%s; '
+                        'se procesarán también los turnos vencidos posteriores, en orden.',
+                        slot_programado.isoformat(timespec='minutes'), SAP_ORDER_CHARS_ENVIRONMENT,
+                    )
+                    cancel_event = threading.Event()
+                    with SAP_ORDER_CHARS_AUTO_CANCEL_LOCK:
+                        SAP_ORDER_CHARS_AUTO_CANCEL_EVENTS[slot_programado] = cancel_event
+                    cancelled = False
+                    try:
+                        with app.app_context():
+                            if cancel_event.is_set():
+                                cancelled = True
+                                ok = False
+                                message = 'Consulta cancelada antes de iniciar la petición SAP.'
+                            else:
+                                _actualizar_estado_auto_sync_pedidos_sap(
+                                    slot_programado, 3,
+                                    'Consultando SAP por pedidos nuevos; la aplicación solo enviará fechas y cursor.',
+                                    None, None,
+                                )
+                                response, status = _ejecutar_sincronizacion_pedidos_sap_descubierta_sin_bloqueo(
+                                    progress_callback=lambda progreso, etapa, pendientes, total_fase=None: (
+                                        _actualizar_estado_auto_sync_pedidos_sap(
+                                            slot_programado, progreso, etapa,
+                                            total_fase, pendientes,
+                                        )
+                                    ),
+                                    cancel_event=cancel_event,
+                                    slot_programado=slot_programado,
+                                )
+                                result = response.get_json() or {}
+                                cancelled = bool(result.get('cancelled'))
+                                ok = status < 400 and bool(result.get('success'))
+                                message = result.get('mensaje') or 'Sin resultado de SAP.'
+                    except Exception:
+                        logging.exception('[SYNC-PEDIDOS-SAP] Falló la ejecución automática.')
+                        cancelled = cancel_event.is_set()
+                        ok, message = False, (
+                            'Consulta cancelada de forma segura.' if cancelled
+                            else 'Error ejecutando el descubrimiento y la sincronización SAP.'
+                        )
+                    finally:
+                        with SAP_ORDER_CHARS_AUTO_CANCEL_LOCK:
+                            SAP_ORDER_CHARS_AUTO_CANCEL_EVENTS.pop(slot_programado, None)
+
+                    estado_final = 'CANCELLED' if cancelled else 'SUCCESS' if ok else 'ERROR'
+                    logging.log(
+                        logging.INFO if ok else logging.ERROR,
+                        '[SYNC-PEDIDOS-SAP][TURNO] Fin slot=%s estado=%s detalle=%s',
+                        slot_programado.isoformat(timespec='minutes'), estado_final, str(message)[:1000],
+                    )
+                    try:
+                        with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
+                            conn.cursor().execute("""
+                                UPDATE OB.PedidosSapSyncConfig
+                                SET last_status = ?, last_message = ?, last_finished_at = SYSUTCDATETIME(),
+                                    last_heartbeat_at = NULL,
+                                    last_progress = CASE WHEN ? = 1 THEN 100 ELSE last_progress END,
+                                    last_stage = CASE
+                                        WHEN ? = N'SUCCESS' THEN N'Sincronización completada'
+                                        WHEN ? = N'CANCELLED' THEN N'Sincronización cancelada'
+                                        ELSE COALESCE(last_stage, N'Sincronización finalizada con error')
+                                    END,
+                                    last_remaining_orders = CASE WHEN ? = 1 THEN 0 ELSE last_remaining_orders END
+                                WHERE id = 1 AND last_attempt_slot = ?
+                            """, (
+                                estado_final, str(message)[:1000], int(ok), estado_final,
+                                estado_final, int(ok), slot_programado,
+                            ))
+                    except Exception:
+                        logging.exception('[SYNC-PEDIDOS-SAP] No se pudo guardar el resultado automático.')
         except Exception:
             logging.exception('[SYNC-PEDIDOS-SAP] No se pudo consultar la programación automática.')
+            error_de_programacion = True
+        finally:
+            if lock_adquirido:
+                SAP_ORDER_CHARS_EXECUTION_LOCK.release()
+        if error_de_programacion:
             time.sleep(300)  # Evita llenar el log si falta la tabla o la base de datos.
             continue
         time.sleep(SAP_ORDER_CHARS_AUTO_POLL_SECONDS)
@@ -6341,7 +6425,9 @@ def _insertar_caracteristicas_sap_nuevas(rows):
     return inserted
 
 
-def _ejecutar_sincronizacion_pedidos_sap_descubierta_sin_bloqueo(progress_callback=None, cancel_event=None):
+def _ejecutar_sincronizacion_pedidos_sap_descubierta_sin_bloqueo(
+    progress_callback=None, cancel_event=None, slot_programado=None
+):
     """SAP descubre los VBELN; la aplicación solo envía ventana y cursor."""
     def report_progress(progress, stage, remaining=None, total=None):
         if progress_callback:
@@ -6375,8 +6461,23 @@ def _ejecutar_sincronizacion_pedidos_sap_descubierta_sin_bloqueo(progress_callba
         total_pedidos = None
         solo_lectura = SAP_ORDER_CHARS_TEST_MODE and SAP_ORDER_CHARS_TEST_DRY_RUN
 
+        logging.info(
+            '[SYNC-PEDIDOS-SAP][DESCUBRIMIENTO] Inicio slot=%s perfil=%s ventana=%s..%s '
+            'page_size=%s checkpoint_previo=%s solo_lectura=%s',
+            slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
+            SAP_ORDER_CHARS_ENVIRONMENT, fecha_desde.isoformat(), fecha_hasta.isoformat(),
+            SAP_ORDER_CHARS_BATCH_SIZE, fecha_control.isoformat() if fecha_control else 'sin checkpoint',
+            solo_lectura,
+        )
+
+        numero_pagina = 0
         while True:
             if cancel_event and cancel_event.is_set():
+                logging.warning(
+                    '[SYNC-PEDIDOS-SAP][CANCELACION] slot=%s paginas=%s pedidos=%s insertados=%s cursor=%s',
+                    slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
+                    numero_pagina, pedidos_consultados, registros_guardados, cursor_pagina or '<inicio>',
+                )
                 return jsonify({
                     'success': False, 'cancelled': True,
                     'mensaje': 'Consulta cancelada; el punto de control se mantiene para reintentar la ventana.',
@@ -6385,6 +6486,22 @@ def _ejecutar_sincronizacion_pedidos_sap_descubierta_sin_bloqueo(progress_callba
                     'pedidos_pendientes': max(0, (total_pedidos or 0) - pedidos_consultados),
                 }), 200
 
+            numero_pagina += 1
+            logging.info(
+                '[SYNC-PEDIDOS-SAP][SAP-REQUEST] slot=%s pagina=%s cursor=%s ventana=%s..%s',
+                slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
+                numero_pagina, cursor_pagina or '<inicio>', fecha_desde.isoformat(), fecha_hasta.isoformat(),
+            )
+            porcentaje_actual = 5 + int(
+                min(pedidos_consultados, total_pedidos or 0) / max(total_pedidos or 1, 1) * 80
+            )
+            report_progress(
+                min(90, porcentaje_actual),
+                f'SAP: esperando página {numero_pagina}; cursor {cursor_pagina or "inicial"}.',
+                max(0, total_pedidos - pedidos_consultados) if total_pedidos is not None else None,
+                total_pedidos,
+            )
+            iniciado_request = time.monotonic()
             response = requests.post(
                 SAP_ORDER_CHARS_URL,
                 params=params,
@@ -6396,15 +6513,47 @@ def _ejecutar_sincronizacion_pedidos_sap_descubierta_sin_bloqueo(progress_callba
                 },
                 auth=auth,
                 headers={'Accept': 'application/json'},
+                timeout=SAP_ORDER_CHARS_HTTP_TIMEOUT,
             )
-            response.raise_for_status()
+            duracion_request = time.monotonic() - iniciado_request
+            if not response.ok:
+                cuerpo_error = str(getattr(response, 'text', '') or '').replace('\r', ' ').replace('\n', ' ')[:2000]
+                logging.error(
+                    '[SYNC-PEDIDOS-SAP][SAP-HTTP-ERROR] slot=%s pagina=%s status=%s duracion_s=%.1f '
+                    'cursor=%s respuesta=%s',
+                    slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
+                    numero_pagina, response.status_code, duracion_request,
+                    cursor_pagina or '<inicio>', cuerpo_error or '<sin cuerpo>',
+                )
+                raise requests.HTTPError(
+                    f'SAP HTTP {response.status_code}: {cuerpo_error or "respuesta sin detalle"}',
+                    response=response,
+                )
             try:
                 result = response.json()
             except ValueError as exc:
+                cuerpo_error = str(getattr(response, 'text', '') or '').replace('\r', ' ').replace('\n', ' ')[:1000]
+                logging.exception(
+                    '[SYNC-PEDIDOS-SAP][SAP-JSON-ERROR] slot=%s pagina=%s status=%s respuesta=%s',
+                    slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
+                    numero_pagina, response.status_code, cuerpo_error or '<sin cuerpo>',
+                )
                 raise ValueError('SAP devolvió una respuesta que no es JSON válido.') from exc
+
+            logging.info(
+                '[SYNC-PEDIDOS-SAP][SAP-HTTP-OK] slot=%s pagina=%s status=%s duracion_s=%.1f bytes=%s',
+                slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
+                numero_pagina, response.status_code, duracion_request,
+                len(getattr(response, 'content', b'') or b''),
+            )
 
             if not isinstance(result, dict) or result.get('success') not in (True, 'X', 'x', 'true', 'TRUE', '1'):
                 message = result.get('message') if isinstance(result, dict) else None
+                logging.error(
+                    '[SYNC-PEDIDOS-SAP][SAP-REJECTED] slot=%s pagina=%s cursor=%s mensaje=%s',
+                    slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
+                    numero_pagina, cursor_pagina or '<inicio>', str(message or result)[:1000],
+                )
                 raise ValueError(message or 'SAP no confirmó la consulta de pedidos nuevos.')
             processed = result.get('processed_sales_documents')
             rows = result.get('rows')
@@ -6452,9 +6601,19 @@ def _ejecutar_sincronizacion_pedidos_sap_descubierta_sin_bloqueo(progress_callba
                     raise ValueError('El cursor de SAP no corresponde a un pedido de la página.')
 
             if filas_pagina and not solo_lectura:
-                registros_guardados += _insertar_caracteristicas_sap_nuevas(filas_pagina)
+                nuevos_en_pagina = _insertar_caracteristicas_sap_nuevas(filas_pagina)
+                registros_guardados += nuevos_en_pagina
+            else:
+                nuevos_en_pagina = 0
             pedidos_consultados += len(docs_pagina)
             total_pedidos = total_pedidos or 0
+            logging.info(
+                '[SYNC-PEDIDOS-SAP][PAGINA-COMPLETA] slot=%s pagina=%s pedidos_pagina=%s '
+                'filas_validas=%s filas_nuevas=%s pedidos_acumulados=%s/%s cursor_siguiente=%s hay_mas=%s',
+                slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
+                numero_pagina, len(docs_pagina), len(filas_pagina), nuevos_en_pagina,
+                pedidos_consultados, total_pedidos, next_cursor or '<fin>', has_more,
+            )
             porcentaje = 5 + int(min(pedidos_consultados, total_pedidos) / max(total_pedidos, 1) * 80)
             report_progress(
                 min(90, porcentaje),
@@ -6472,6 +6631,11 @@ def _ejecutar_sincronizacion_pedidos_sap_descubierta_sin_bloqueo(progress_callba
                     'UPDATE OB.PedidosSapSyncConfig SET last_successful_sap_scan_date = ? WHERE id = 1',
                     (fecha_hasta,),
                 )
+            logging.info(
+                '[SYNC-PEDIDOS-SAP][CHECKPOINT] slot=%s actualizado_hasta=%s pedidos=%s filas_nuevas=%s',
+                slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
+                fecha_hasta.isoformat(), pedidos_consultados, registros_guardados,
+            )
 
         mensaje = (
             f'Sincronización completada: {pedidos_consultados} pedidos revisados por SAP; '
@@ -6485,7 +6649,13 @@ def _ejecutar_sincronizacion_pedidos_sap_descubierta_sin_bloqueo(progress_callba
             'registros_guardados': registros_guardados,
         }), 200
     except Exception as exc:
-        logging.exception('[SYNC-PEDIDOS-SAP] Error en descubrimiento SAP paginado.')
+        logging.exception(
+            '[SYNC-PEDIDOS-SAP][FATAL] slot=%s pagina=%s cursor=%s pedidos=%s filas_nuevas=%s; '
+            'checkpoint no avanzado; error=%s',
+            slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
+            locals().get('numero_pagina', 0), locals().get('cursor_pagina', '') or '<inicio>',
+            pedidos_consultados, registros_guardados, str(exc)[:1000],
+        )
         return jsonify({
             'success': False,
             'mensaje': f'Falló el descubrimiento SAP; no se avanzó el punto de control: {exc}',
@@ -6494,22 +6664,39 @@ def _ejecutar_sincronizacion_pedidos_sap_descubierta_sin_bloqueo(progress_callba
         }), 502
 
 
-def _ejecutar_sincronizacion_pedidos_sap_descubierta(progress_callback=None, cancel_event=None):
-    with SAP_ORDER_CHARS_EXECUTION_LOCK:
+def _ejecutar_sincronizacion_pedidos_sap_descubierta(
+    progress_callback=None, cancel_event=None, slot_programado=None
+):
+    if not SAP_ORDER_CHARS_EXECUTION_LOCK.acquire(blocking=False):
+        return jsonify({
+            'success': False,
+            'mensaje': 'Hay otra sincronización SAP en curso; este turno queda pendiente para el planificador.',
+        }), 409
+    try:
         return _ejecutar_sincronizacion_pedidos_sap_descubierta_sin_bloqueo(
             progress_callback=progress_callback,
             cancel_event=cancel_event,
+            slot_programado=slot_programado,
         )
+    finally:
+        SAP_ORDER_CHARS_EXECUTION_LOCK.release()
 
 
 def _ejecutar_sincronizacion_pedidos_sap(
     documentos, origen, progress_callback=None, preview_only=False, cancel_event=None
 ):
-    # Serializa las consultas y escrituras iniciadas por la pantalla y el programador.
-    with SAP_ORDER_CHARS_EXECUTION_LOCK:
+    # Evita mantener una petición web esperando indefinidamente detrás de otro sync.
+    if not SAP_ORDER_CHARS_EXECUTION_LOCK.acquire(blocking=False):
+        return jsonify({
+            'success': False,
+            'mensaje': 'Ya hay una sincronización SAP en curso. Espera a que termine antes de iniciar otra.',
+        }), 409
+    try:
         return _ejecutar_sincronizacion_pedidos_sap_sin_bloqueo(
             documentos, origen, progress_callback, preview_only, cancel_event
         )
+    finally:
+        SAP_ORDER_CHARS_EXECUTION_LOCK.release()
 
 
 def _ejecutar_sincronizacion_pedidos_sap_sin_bloqueo(
@@ -6618,8 +6805,19 @@ def _ejecutar_sincronizacion_pedidos_sap_sin_bloqueo(
                 json={'sales_documents': lote},
                 auth=auth,
                 headers={'Accept': 'application/json'},
+                timeout=SAP_ORDER_CHARS_HTTP_TIMEOUT,
             )
-            response.raise_for_status()
+            if not response.ok:
+                cuerpo_error = str(getattr(response, 'text', '') or '').replace('\r', ' ').replace('\n', ' ')[:2000]
+                logging.error(
+                    '%s Error SAP HTTP: origen=%s lote=%s/%s status=%s duracion_s=%.1f respuesta=%s',
+                    log_prefix, origen, numero_lote, total_lotes, response.status_code,
+                    time.monotonic() - consulta_started_at, cuerpo_error or '<sin cuerpo>',
+                )
+                raise requests.HTTPError(
+                    f'SAP HTTP {response.status_code}: {cuerpo_error or "respuesta sin detalle"}',
+                    response=response,
+                )
             logging.info(
                 '%s SAP respondió al lote %s/%s en %.2f s (HTTP %s).',
                 log_prefix, numero_lote, total_lotes,
