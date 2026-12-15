@@ -5881,8 +5881,8 @@ def _cargar_pedidos_activos_para_sap(solo_nuevos=False):
         return [str(row.NumeroPedido).strip() for row in cursor.fetchall()]
 
 
-def _cargar_pedidos_mapex_por_fecha_entrega(fecha_hasta):
-    """Devuelve pedidos MAPEX con entrega hasta la fecha indicada aún no procesados por SAP."""
+def _cargar_pedidos_mapex_por_fecha_entrega(fecha_desde, fecha_hasta):
+    """Devuelve pedidos MAPEX con entrega dentro del rango indicado aún no procesados por SAP."""
     top_sql = f'TOP ({SAP_ORDER_CHARS_TEST_ORDER_LIMIT}) ' if SAP_ORDER_CHARS_TEST_MODE else ''
     clave_pedido = """
         CASE
@@ -5913,6 +5913,7 @@ def _cargar_pedidos_mapex_por_fecha_entrega(fecha_hasta):
             FROM cabeceras_ordenadas AS cabecera
             WHERE cabecera.fila = 1
               AND cabecera.FechaEntrega IS NOT NULL
+              AND cabecera.FechaEntrega >= ?
               AND cabecera.FechaEntrega <= ?
               AND NOT EXISTS (
                   SELECT 1
@@ -5931,7 +5932,7 @@ def _cargar_pedidos_mapex_por_fecha_entrega(fecha_hasta):
                     )
               )
             ORDER BY cabecera.FechaEntrega, cabecera.NumeroPedido
-        """, (fecha_hasta,))
+        """, (fecha_desde, fecha_hasta))
         pedidos = []
         for row in cursor.fetchall():
             pedido = str(row.NumeroPedido or '').strip()
@@ -6511,16 +6512,19 @@ def _ejecutar_sincronizacion_pedidos_sap_por_fecha_entrega_sin_bloqueo(
         if progress_callback:
             progress_callback(5, 'Buscando pedidos MAPEX pendientes por fecha de entrega…', None, None)
 
-        pedidos_mapex = _cargar_pedidos_mapex_por_fecha_entrega(fecha_hasta)
+        fecha_desde = datetime.now().date()
+        pedidos_mapex = _cargar_pedidos_mapex_por_fecha_entrega(
+            fecha_desde, fecha_hasta
+        )
         if not pedidos_mapex:
             mensaje = (
-                'No hay pedidos MAPEX pendientes con fecha de entrega hasta '
-                f'{fecha_hasta:%d/%m/%Y}.'
+                'No hay pedidos MAPEX pendientes con fecha de entrega entre '
+                f'{fecha_desde:%d/%m/%Y} y {fecha_hasta:%d/%m/%Y}.'
             )
             logging.info(
-                '[SYNC-PEDIDOS-SAP][MAPEX] slot=%s fecha_entrega_hasta=%s pedidos=0',
+                '[SYNC-PEDIDOS-SAP][MAPEX] slot=%s fecha_entrega_desde=%s fecha_entrega_hasta=%s pedidos=0',
                 slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
-                fecha_hasta.isoformat(),
+                fecha_desde.isoformat(), fecha_hasta.isoformat(),
             )
             if progress_callback:
                 progress_callback(100, 'No hay pedidos MAPEX pendientes por sincronizar.', 0, 0)
@@ -6538,13 +6542,13 @@ def _ejecutar_sincronizacion_pedidos_sap_por_fecha_entrega_sin_bloqueo(
             for pedido, fecha_entrega in pedidos_mapex
         }
         logging.info(
-            '[SYNC-PEDIDOS-SAP][MAPEX] slot=%s fecha_entrega_hasta=%s pedidos=%s',
+            '[SYNC-PEDIDOS-SAP][MAPEX] slot=%s fecha_entrega_desde=%s fecha_entrega_hasta=%s pedidos=%s',
             slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
-            fecha_hasta.isoformat(), len(documentos),
+            fecha_desde.isoformat(), fecha_hasta.isoformat(), len(documentos),
         )
         response, status = _ejecutar_sincronizacion_pedidos_sap_sin_bloqueo(
             documentos,
-            f'MAPEX (FechaEntrega hasta {fecha_hasta:%d/%m/%Y})',
+            f'MAPEX (FechaEntrega {fecha_desde:%d/%m/%Y}–{fecha_hasta:%d/%m/%Y})',
             progress_callback=progress_callback,
             cancel_event=cancel_event,
             delivery_dates_by_order=delivery_dates_by_order,
@@ -6554,7 +6558,7 @@ def _ejecutar_sincronizacion_pedidos_sap_por_fecha_entrega_sin_bloqueo(
             payload['mensaje'] = (
                 'Sincronización completada: características guardadas para '
                 f"{payload.get('pedidos_procesados', 0)} de {len(documentos)} pedidos de MAPEX "
-                f'con FechaEntrega hasta {fecha_hasta:%d/%m/%Y}.'
+                f'con FechaEntrega entre {fecha_desde:%d/%m/%Y} y {fecha_hasta:%d/%m/%Y}.'
             )
             response = jsonify(payload)
         return response, status
