@@ -433,12 +433,15 @@
   <div id="configuracionSapAutomaticaModal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 1000; justify-content: center; align-items: center; padding: 20px;">
     <div style="background: white; border-radius: 8px; padding: 28px; width: min(480px, 100%); max-height: 90vh; overflow-y: auto;">
       <h2 data-translate-key="auto_sync_orders_title">Importación automática desde SAP</h2>
-      <p data-translate-key="auto_sync_orders_explanation">SAP busca los pedidos creados desde la última sincronización completada, con tres días de solapamiento. Solo se guardan las características especiales que aún no existen en BBDD.</p>
+      <p data-translate-key="auto_sync_orders_explanation">MAPEX selecciona pedidos por FechaEntrega hasta el límite elegido. SAP consulta sus características en lotes; se registran también los pedidos sin características para no repetirlos.</p>
       <label style="display:block; margin-bottom: 14px;"><input id="autoSyncSapEnabled" type="checkbox"> <span data-translate-key="auto_sync_orders_enabled">Activar sincronización automática</span></label>
       <label for="autoSyncSapTime" data-translate-key="auto_sync_orders_time">Hora de inicio diaria</label>
       <input id="autoSyncSapTime" type="time" value="02:00" style="display:block; margin: 8px 0 16px; padding: 8px;">
       <label for="autoSyncSapInterval" data-translate-key="auto_sync_orders_interval">Repetir cada (horas)</label>
       <input id="autoSyncSapInterval" type="number" min="1" max="24" step="1" value="6" style="display:block; margin: 8px 0 16px; padding: 8px; width: 100px;">
+      <label for="autoSyncSapUntilDate" data-translate-key="auto_sync_orders_until_date">Consultar pedidos con entrega hasta</label>
+      <input id="autoSyncSapUntilDate" type="date" style="display:block; margin: 8px 0 4px; padding: 8px;">
+      <small data-translate-key="auto_sync_orders_until_date_help" style="display:block; color:#5f6f82; margin:0 0 16px;">Vacío = hasta hoy. El filtro usa MAPEX FechaEntrega.</small>
       <label for="autoSyncSapPassword" data-translate-key="auto_sync_orders_password">Confirma tu contraseña</label>
       <input id="autoSyncSapPassword" type="password" autocomplete="current-password" style="display:block; margin: 8px 0 16px; padding: 8px; width: 100%; box-sizing: border-box;">
       <p id="autoSyncSapLastRun" style="color:#4d6581;"></p>
@@ -710,6 +713,18 @@
 
     function traducirMensajeAutoSyncSap(mensaje) {
       if (!mensaje) return '';
+      const completadaEntrega = mensaje.match(/^Sincronización completada: características guardadas para (\d+) de (\d+) pedidos de MAPEX con FechaEntrega hasta (.+)\.$/);
+      if (completadaEntrega) {
+        return interpolarTraduccionAutoSync('auto_sync_message_delivery_completed', {
+          processed: completadaEntrega[1], total: completadaEntrega[2], until: completadaEntrega[3]
+        });
+      }
+      const sinPedidosEntrega = mensaje.match(/^No hay pedidos MAPEX pendientes con fecha de entrega hasta (.+)\.$/);
+      if (sinPedidosEntrega) {
+        return interpolarTraduccionAutoSync('auto_sync_message_no_delivery_orders', {
+          until: sinPedidosEntrega[1]
+        });
+      }
       const completadaDescubrimiento = mensaje.match(/^Sincronización completada: SAP revisó (\d+) pedidos de la ventana (.+)–(.+); (\d+) características nuevas insertadas sin borrar datos\.$/);
       if (completadaDescubrimiento) {
         return interpolarTraduccionAutoSync('auto_sync_message_discovery_completed', {
@@ -773,6 +788,9 @@
       }
       const reglas = [
         [/^Consultando SAP por pedidos nuevos; la aplicación solo enviará fechas y cursor\.$/, 'auto_sync_stage_discovering_orders', {}],
+        [/^Leyendo pedidos de MAPEX por fecha de entrega…$/, 'auto_sync_stage_reading_mapex_delivery', {}],
+        [/^Buscando pedidos MAPEX pendientes por fecha de entrega…$/, 'auto_sync_stage_querying_mapex_delivery', {}],
+        [/^No hay pedidos MAPEX pendientes por sincronizar\.$/, 'auto_sync_stage_no_delivery_orders', {}],
         [/^SAP: revisados (\d+)\/(\d+); insertando características nuevas, ventana (.+)–(.+)\.$/, 'auto_sync_stage_discovery_progress', { completed: 1, total: 2, from: 3, to: 4 }],
         [/^Leyendo pedidos activos de Omegas…$/, 'auto_sync_stage_reading_orders', {}],
         [/^Preparando consulta a SAP en grupos de (\d+) \((\d+) pedidos\)…$/, 'auto_sync_stage_preparing_auto', { batch: 1, total: 2 }],
@@ -920,6 +938,7 @@
         document.getElementById('autoSyncSapEnabled').checked = config.enabled;
         document.getElementById('autoSyncSapTime').value = config.time || '02:00';
         document.getElementById('autoSyncSapInterval').value = config.interval_hours || 6;
+        document.getElementById('autoSyncSapUntilDate').value = config.delivery_until_date || '';
         actualizarVistaProgresoAutoSap(config);
         iniciarSeguimientoAutoSyncSap();
         mensaje.textContent = '';
@@ -950,6 +969,7 @@
             enabled: document.getElementById('autoSyncSapEnabled').checked,
             time: document.getElementById('autoSyncSapTime').value,
             interval_hours: Number(document.getElementById('autoSyncSapInterval').value),
+            delivery_until_date: document.getElementById('autoSyncSapUntilDate').value || null,
             user: usuario.num_operario,
             password: document.getElementById('autoSyncSapPassword').value
           })

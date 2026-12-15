@@ -63,10 +63,27 @@ IF COL_LENGTH(N'OB.PedidosSapSyncConfig', N'last_total_orders') IS NULL
 IF COL_LENGTH(N'OB.PedidosSapSyncConfig', N'last_remaining_orders') IS NULL
     ALTER TABLE OB.PedidosSapSyncConfig ADD last_remaining_orders INT NULL;
 
-/* Punto de control de la última ventana SAP completada. Solo avanza cuando
-   todas las páginas ABAP de la sincronización han terminado correctamente. */
+/* Se conserva por compatibilidad con instalaciones anteriores; la autosync
+   por FechaEntrega usa OB.PedidosSapSyncOrders como control por pedido. */
 IF COL_LENGTH(N'OB.PedidosSapSyncConfig', N'last_successful_sap_scan_date') IS NULL
     ALTER TABLE OB.PedidosSapSyncConfig ADD last_successful_sap_scan_date DATE NULL;
+
+/* Límite opcional por fecha de entrega MAPEX; NULL = hoy. */
+IF COL_LENGTH(N'OB.PedidosSapSyncConfig', N'delivery_until_date') IS NULL
+    ALTER TABLE OB.PedidosSapSyncConfig ADD delivery_until_date DATE NULL;
+
+/* Un pedido procesado sin características también debe quedar registrado. */
+IF OBJECT_ID(N'OB.PedidosSapSyncOrders', N'U') IS NULL
+BEGIN
+    CREATE TABLE OB.PedidosSapSyncOrders (
+        sales_document_key NVARCHAR(100) NOT NULL
+            CONSTRAINT PK_PedidosSapSyncOrders PRIMARY KEY,
+        sales_document NVARCHAR(50) NOT NULL,
+        delivery_date DATE NOT NULL,
+        processed_at DATETIME2(0) NOT NULL
+            CONSTRAINT DF_PedidosSapSyncOrders_Processed DEFAULT (SYSUTCDATETIME())
+    );
+END;
 
 IF NOT EXISTS (SELECT 1 FROM OB.PedidosSapSyncConfig WHERE id = 1)
     INSERT INTO OB.PedidosSapSyncConfig (id, enabled, hora) VALUES (1, 0, '02:00');

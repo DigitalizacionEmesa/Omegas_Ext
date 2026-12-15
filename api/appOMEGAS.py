@@ -5881,6 +5881,65 @@ def _cargar_pedidos_activos_para_sap(solo_nuevos=False):
         return [str(row.NumeroPedido).strip() for row in cursor.fetchall()]
 
 
+def _cargar_pedidos_mapex_por_fecha_entrega(fecha_hasta):
+    """Devuelve pedidos MAPEX con entrega hasta la fecha indicada aún no procesados por SAP."""
+    top_sql = f'TOP ({SAP_ORDER_CHARS_TEST_ORDER_LIMIT}) ' if SAP_ORDER_CHARS_TEST_MODE else ''
+    clave_pedido = """
+        CASE
+            WHEN TRY_CONVERT(BIGINT, LTRIM(RTRIM(NumeroPedido))) IS NOT NULL
+                THEN CONVERT(NVARCHAR(100), TRY_CONVERT(BIGINT, LTRIM(RTRIM(NumeroPedido))))
+            ELSE UPPER(LTRIM(RTRIM(NumeroPedido)))
+        END
+    """
+    with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
+        cursor = conn.cursor()
+        cursor.execute(f"""
+            WITH cabeceras_ordenadas AS (
+                SELECT
+                    LTRIM(RTRIM(NumeroPedido)) AS NumeroPedido,
+                    FechaEntrega,
+                    {clave_pedido} AS sales_document_key,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY {clave_pedido}
+                        ORDER BY ID_PedidoCabecera_Externa DESC
+                    ) AS fila
+                FROM OB.PedidosCabecera
+                WHERE NumeroPedido IS NOT NULL
+                  AND LTRIM(RTRIM(NumeroPedido)) <> ''
+            )
+            SELECT {top_sql}
+                cabecera.NumeroPedido,
+                cabecera.FechaEntrega
+            FROM cabeceras_ordenadas AS cabecera
+            WHERE cabecera.fila = 1
+              AND cabecera.FechaEntrega IS NOT NULL
+              AND cabecera.FechaEntrega <= ?
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM OB.PedidosSapSyncOrders AS procesado
+                  WHERE procesado.sales_document_key = cabecera.sales_document_key
+                    AND procesado.delivery_date = cabecera.FechaEntrega
+              )
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM OB.pedidos_exportados AS exportado
+                  WHERE exportado.origen_importacion = N'SAP'
+                    AND (
+                        LTRIM(RTRIM(exportado.sales_document)) = cabecera.NumeroPedido
+                        OR TRY_CONVERT(BIGINT, exportado.sales_document)
+                           = TRY_CONVERT(BIGINT, cabecera.NumeroPedido)
+                    )
+              )
+            ORDER BY cabecera.FechaEntrega, cabecera.NumeroPedido
+        """, (fecha_hasta,))
+        pedidos = []
+        for row in cursor.fetchall():
+            pedido = str(row.NumeroPedido or '').strip()
+            if pedido:
+                pedidos.append((pedido, row.FechaEntrega))
+        return pedidos
+
+
 @app.route('/api/pedidos-sap/configuracion-automatica', methods=['GET', 'POST'])
 @cross_origin()
 def configuracion_automatica_pedidos_sap():
@@ -5890,12 +5949,24 @@ def configuracion_automatica_pedidos_sap():
         enabled = data.get('enabled')
         hora = data.get('time')
         intervalo_horas = data.get('interval_hours')
+        fecha_limite_presente = 'delivery_until_date' in data or 'scan_until_date' in data
+        fecha_limite_raw = data.get('delivery_until_date', data.get('scan_until_date'))
+        fecha_limite = None
         usuario = str(data.get('user') or '').strip()
         password = data.get('password')
         if not isinstance(enabled, bool) or not isinstance(hora, str):
             return jsonify({'success': False, 'mensaje': 'Indica activación y hora HH:MM.'}), 400
         if isinstance(intervalo_horas, bool) or not isinstance(intervalo_horas, int) or not 1 <= intervalo_horas <= 24:
             return jsonify({'success': False, 'mensaje': 'El intervalo debe ser un número entero de 1 a 24 horas.'}), 400
+        if fecha_limite_presente and fecha_limite_raw not in (None, ''):
+            if not isinstance(fecha_limite_raw, str):
+                return jsonify({'success': False, 'mensaje': 'La fecha límite debe tener formato AAAA-MM-DD.'}), 400
+            try:
+                fecha_limite = datetime.strptime(fecha_limite_raw, '%Y-%m-%d').date()
+                if fecha_limite.isoformat() != fecha_limite_raw:
+                    raise ValueError()
+            except ValueError:
+                return jsonify({'success': False, 'mensaje': 'La fecha límite debe tener formato AAAA-MM-DD.'}), 400
         if not usuario or not isinstance(password, str) or not password:
             return jsonify({'success': False, 'mensaje': 'Confirma tu contraseña para guardar la programación.'}), 400
         try:
@@ -5915,13 +5986,19 @@ def configuracion_automatica_pedidos_sap():
                     return jsonify({'success': False, 'mensaje': 'Credenciales o permisos insuficientes.'}), 403
                 cursor.execute("""
                     UPDATE OB.PedidosSapSyncConfig
-                    SET enabled = ?, hora = ?, intervalo_horas = ?, updated_at = SYSUTCDATETIME()
+                    SET enabled = ?, hora = ?, intervalo_horas = ?,
+                        delivery_until_date = CASE WHEN ? = 1 THEN ? ELSE delivery_until_date END,
+                        updated_at = SYSUTCDATETIME()
                     WHERE id = 1
-                """, (int(enabled), hora, intervalo_horas))
+                """, (
+                    int(enabled), hora, intervalo_horas,
+                    int(fecha_limite_presente), fecha_limite,
+                ))
                 if cursor.rowcount != 1:
                     return jsonify({'success': False, 'mensaje': 'Falta la fila de configuración en SQL.'}), 503
             cursor.execute("""
                 SELECT enabled, CONVERT(VARCHAR(5), hora, 108), intervalo_horas,
+                       delivery_until_date,
                        last_attempt_at, last_status, last_message,
                        last_progress, last_stage, last_total_orders, last_remaining_orders,
                        last_finished_at
@@ -5933,13 +6010,14 @@ def configuracion_automatica_pedidos_sap():
         return jsonify({
             'success': True, 'enabled': bool(row[0]), 'time': row[1],
             'interval_hours': int(row[2]),
-            'last_attempt_at': row[3].isoformat() + 'Z' if row[3] else None,
-            'last_status': row[4], 'last_message': row[5],
-            'last_progress': int(row[6]) if row[6] is not None else None,
-            'last_stage': row[7],
-            'last_total_orders': int(row[8]) if row[8] is not None else None,
-            'last_remaining_orders': int(row[9]) if row[9] is not None else None,
-            'last_finished_at': row[10].isoformat() + 'Z' if row[10] else None,
+            'delivery_until_date': row[3].isoformat() if row[3] else None,
+            'last_attempt_at': row[4].isoformat() + 'Z' if row[4] else None,
+            'last_status': row[5], 'last_message': row[6],
+            'last_progress': int(row[7]) if row[7] is not None else None,
+            'last_stage': row[8],
+            'last_total_orders': int(row[9]) if row[9] is not None else None,
+            'last_remaining_orders': int(row[10]) if row[10] is not None else None,
+            'last_finished_at': row[11].isoformat() + 'Z' if row[11] else None,
         }), 200
     except Exception:
         logging.exception('[SYNC-PEDIDOS-SAP] Error leyendo o guardando configuración automática.')
@@ -6124,10 +6202,10 @@ def auto_sync_pedidos_sap_loop():
                             else:
                                 _actualizar_estado_auto_sync_pedidos_sap(
                                     slot_programado, 3,
-                                    'Consultando SAP por pedidos nuevos; la aplicación solo enviará fechas y cursor.',
+                                    'Leyendo pedidos de MAPEX por fecha de entrega…',
                                     None, None,
                                 )
-                                response, status = _ejecutar_sincronizacion_pedidos_sap_descubierta_sin_bloqueo(
+                                response, status = _ejecutar_sincronizacion_pedidos_sap_por_fecha_entrega_sin_bloqueo(
                                     progress_callback=lambda progreso, etapa, pendientes, total_fase=None: (
                                         _actualizar_estado_auto_sync_pedidos_sap(
                                             slot_programado, progreso, etapa,
@@ -6356,8 +6434,8 @@ def _guardar_caracteristicas_sap(processed_local_orders, all_rows, progress_call
     clear_endpoint_response_cache()
 
 
-def _insertar_caracteristicas_sap_nuevas(rows):
-    """Inserta filas SAP que aún no existen, sin sustituir ni borrar información."""
+def _insertar_caracteristicas_sap_nuevas(rows, processed_delivery_orders=None):
+    """Inserta características nuevas y registra pedidos confirmados por SAP."""
     deduplicated = {}
     for pedido, material, nombre, valor in rows:
         key = (
@@ -6369,7 +6447,16 @@ def _insertar_caracteristicas_sap_nuevas(rows):
             str(pedido).strip(), str(material).strip(),
             str(nombre).strip(), str(valor).strip(),
         ))
-    if not deduplicated:
+    processed_by_key = {}
+    for pedido, fecha_entrega in processed_delivery_orders or []:
+        documento = str(pedido or '').strip()
+        if not documento:
+            continue
+        numero = documento.lstrip('0') or '0'
+        clave = numero if numero.isdigit() else documento.upper()
+        processed_by_key.setdefault(clave, (documento, fecha_entrega))
+
+    if not deduplicated and not processed_by_key:
         return 0
 
     inserted = 0
@@ -6416,6 +6503,18 @@ def _insertar_caracteristicas_sap_nuevas(rows):
                     """, (pedido, material, nombre, valor, pedido, pedido, material, nombre))
                 result_count = cursor.fetchone()
                 inserted += int(result_count[0] if result_count else 0)
+            for clave, (pedido, fecha_entrega) in processed_by_key.items():
+                cursor.execute("""
+                    UPDATE OB.PedidosSapSyncOrders WITH (UPDLOCK, HOLDLOCK)
+                    SET sales_document = ?, delivery_date = ?, processed_at = SYSUTCDATETIME()
+                    WHERE sales_document_key = ?
+                """, (pedido, fecha_entrega, clave))
+                if cursor.rowcount == 0:
+                    cursor.execute("""
+                        INSERT INTO OB.PedidosSapSyncOrders (
+                            sales_document_key, sales_document, delivery_date, processed_at
+                        ) VALUES (?, ?, ?, SYSUTCDATETIME())
+                    """, (clave, pedido, fecha_entrega))
             conn.commit()
         except Exception:
             conn.rollback()
@@ -6428,240 +6527,12 @@ def _insertar_caracteristicas_sap_nuevas(rows):
 def _ejecutar_sincronizacion_pedidos_sap_descubierta_sin_bloqueo(
     progress_callback=None, cancel_event=None, slot_programado=None
 ):
-    """SAP descubre los VBELN; la aplicación solo envía ventana y cursor."""
-    def report_progress(progress, stage, remaining=None, total=None):
-        if progress_callback:
-            progress_callback(progress, stage, remaining, total)
-
-    if not SAP_ORDER_CHARS_URL or not SAP_ORDER_CHARS_USER or not SAP_ORDER_CHARS_PASSWORD or not SAP_ORDER_CHARS_CLIENT:
-        return jsonify({
-            'success': False,
-            'mensaje': f'Falta configurar la URL, credenciales o mandante SAP del perfil {SAP_ORDER_CHARS_ENVIRONMENT}.'
-        }), 503
-
-    pedidos_consultados = 0
-    registros_guardados = 0
-    try:
-        hoy = datetime.now().date()
-        with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
-            cursor_sql = conn.cursor()
-            cursor_sql.execute(
-                'SELECT last_successful_sap_scan_date FROM OB.PedidosSapSyncConfig WHERE id = 1'
-            )
-            config = cursor_sql.fetchone()
-        if not config:
-            return jsonify({'success': False, 'mensaje': 'Falta la fila de configuración automática SAP.'}), 503
-
-        fecha_control = config[0].date() if isinstance(config[0], datetime) else config[0]
-        fecha_desde = (fecha_control or hoy) - timedelta(days=3)
-        fecha_hasta = hoy
-        params = {'sap-client': SAP_ORDER_CHARS_CLIENT}
-        auth = requests.auth.HTTPBasicAuth(SAP_ORDER_CHARS_USER, SAP_ORDER_CHARS_PASSWORD)
-        cursor_pagina = ''
-        total_pedidos = None
-        solo_lectura = SAP_ORDER_CHARS_TEST_MODE and SAP_ORDER_CHARS_TEST_DRY_RUN
-
-        logging.info(
-            '[SYNC-PEDIDOS-SAP][DESCUBRIMIENTO] Inicio slot=%s perfil=%s ventana=%s..%s '
-            'page_size=%s checkpoint_previo=%s solo_lectura=%s',
-            slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
-            SAP_ORDER_CHARS_ENVIRONMENT, fecha_desde.isoformat(), fecha_hasta.isoformat(),
-            SAP_ORDER_CHARS_BATCH_SIZE, fecha_control.isoformat() if fecha_control else 'sin checkpoint',
-            solo_lectura,
-        )
-
-        numero_pagina = 0
-        while True:
-            if cancel_event and cancel_event.is_set():
-                logging.warning(
-                    '[SYNC-PEDIDOS-SAP][CANCELACION] slot=%s paginas=%s pedidos=%s insertados=%s cursor=%s',
-                    slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
-                    numero_pagina, pedidos_consultados, registros_guardados, cursor_pagina or '<inicio>',
-                )
-                return jsonify({
-                    'success': False, 'cancelled': True,
-                    'mensaje': 'Consulta cancelada; el punto de control se mantiene para reintentar la ventana.',
-                    'pedidos_consultados': pedidos_consultados,
-                    'registros_guardados': registros_guardados,
-                    'pedidos_pendientes': max(0, (total_pedidos or 0) - pedidos_consultados),
-                }), 200
-
-            numero_pagina += 1
-            logging.info(
-                '[SYNC-PEDIDOS-SAP][SAP-REQUEST] slot=%s pagina=%s cursor=%s ventana=%s..%s',
-                slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
-                numero_pagina, cursor_pagina or '<inicio>', fecha_desde.isoformat(), fecha_hasta.isoformat(),
-            )
-            porcentaje_actual = 5 + int(
-                min(pedidos_consultados, total_pedidos or 0) / max(total_pedidos or 1, 1) * 80
-            )
-            report_progress(
-                min(90, porcentaje_actual),
-                f'SAP: esperando página {numero_pagina}; cursor {cursor_pagina or "inicial"}.',
-                max(0, total_pedidos - pedidos_consultados) if total_pedidos is not None else None,
-                total_pedidos,
-            )
-            iniciado_request = time.monotonic()
-            response = requests.post(
-                SAP_ORDER_CHARS_URL,
-                params=params,
-                json={
-                    'created_from': fecha_desde.strftime('%Y%m%d'),
-                    'created_to': fecha_hasta.strftime('%Y%m%d'),
-                    'after_sales_document': cursor_pagina,
-                    'page_size': SAP_ORDER_CHARS_BATCH_SIZE,
-                },
-                auth=auth,
-                headers={'Accept': 'application/json'},
-                timeout=SAP_ORDER_CHARS_HTTP_TIMEOUT,
-            )
-            duracion_request = time.monotonic() - iniciado_request
-            if not response.ok:
-                cuerpo_error = str(getattr(response, 'text', '') or '').replace('\r', ' ').replace('\n', ' ')[:2000]
-                logging.error(
-                    '[SYNC-PEDIDOS-SAP][SAP-HTTP-ERROR] slot=%s pagina=%s status=%s duracion_s=%.1f '
-                    'cursor=%s respuesta=%s',
-                    slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
-                    numero_pagina, response.status_code, duracion_request,
-                    cursor_pagina or '<inicio>', cuerpo_error or '<sin cuerpo>',
-                )
-                raise requests.HTTPError(
-                    f'SAP HTTP {response.status_code}: {cuerpo_error or "respuesta sin detalle"}',
-                    response=response,
-                )
-            try:
-                result = response.json()
-            except ValueError as exc:
-                cuerpo_error = str(getattr(response, 'text', '') or '').replace('\r', ' ').replace('\n', ' ')[:1000]
-                logging.exception(
-                    '[SYNC-PEDIDOS-SAP][SAP-JSON-ERROR] slot=%s pagina=%s status=%s respuesta=%s',
-                    slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
-                    numero_pagina, response.status_code, cuerpo_error or '<sin cuerpo>',
-                )
-                raise ValueError('SAP devolvió una respuesta que no es JSON válido.') from exc
-
-            logging.info(
-                '[SYNC-PEDIDOS-SAP][SAP-HTTP-OK] slot=%s pagina=%s status=%s duracion_s=%.1f bytes=%s',
-                slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
-                numero_pagina, response.status_code, duracion_request,
-                len(getattr(response, 'content', b'') or b''),
-            )
-
-            if not isinstance(result, dict) or result.get('success') not in (True, 'X', 'x', 'true', 'TRUE', '1'):
-                message = result.get('message') if isinstance(result, dict) else None
-                logging.error(
-                    '[SYNC-PEDIDOS-SAP][SAP-REJECTED] slot=%s pagina=%s cursor=%s mensaje=%s',
-                    slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
-                    numero_pagina, cursor_pagina or '<inicio>', str(message or result)[:1000],
-                )
-                raise ValueError(message or 'SAP no confirmó la consulta de pedidos nuevos.')
-            processed = result.get('processed_sales_documents')
-            rows = result.get('rows')
-            has_more = result.get('has_more')
-            next_cursor = str(result.get('next_sales_document') or '').strip()
-            total_page = result.get('total_sales_documents')
-            if not isinstance(processed, list) or not isinstance(rows, list) or not isinstance(has_more, bool):
-                raise ValueError('SAP debe devolver processed_sales_documents, rows y has_more con el formato esperado.')
-            if isinstance(total_page, bool) or not isinstance(total_page, int) or total_page < 0:
-                raise ValueError('SAP debe devolver total_sales_documents como entero no negativo.')
-            if total_pedidos is None or total_page > 0:
-                total_pedidos = total_page
-
-            docs_normalizados = set()
-            docs_pagina = []
-            for item in processed:
-                doc = str(item or '').strip()
-                normalizado = doc.lstrip('0') or '0'
-                if doc and normalizado not in docs_normalizados:
-                    docs_normalizados.add(normalizado)
-                    docs_pagina.append(doc)
-
-            filas_pagina = []
-            for item in rows:
-                if not isinstance(item, dict):
-                    raise ValueError('SAP devolvió una fila de características con formato inválido.')
-                doc = str(item.get('sales_document') or '').strip()
-                material = str(item.get('material') or '').strip()
-                nombre = str(item.get('characteristic_name') or '').strip()
-                valor = str(item.get('characteristic_value') or '').strip()
-                normalizado = doc.lstrip('0') or '0'
-                if normalizado not in docs_normalizados:
-                    raise ValueError('SAP devolvió características de un pedido no marcado como procesado.')
-                if not material or not nombre:
-                    raise ValueError('SAP devolvió una característica sin material o nombre.')
-                if normalizar_caracteristica_importable(nombre, valor):
-                    filas_pagina.append((doc, material, nombre, valor))
-
-            if has_more:
-                next_normalizado = next_cursor.lstrip('0') or '0'
-                cursor_normalizado = cursor_pagina.lstrip('0') or '0'
-                if not docs_pagina or not next_cursor or next_normalizado == cursor_normalizado:
-                    raise ValueError('SAP indicó más páginas sin avanzar un cursor válido.')
-                if next_normalizado not in docs_normalizados:
-                    raise ValueError('El cursor de SAP no corresponde a un pedido de la página.')
-
-            if filas_pagina and not solo_lectura:
-                nuevos_en_pagina = _insertar_caracteristicas_sap_nuevas(filas_pagina)
-                registros_guardados += nuevos_en_pagina
-            else:
-                nuevos_en_pagina = 0
-            pedidos_consultados += len(docs_pagina)
-            total_pedidos = total_pedidos or 0
-            logging.info(
-                '[SYNC-PEDIDOS-SAP][PAGINA-COMPLETA] slot=%s pagina=%s pedidos_pagina=%s '
-                'filas_validas=%s filas_nuevas=%s pedidos_acumulados=%s/%s cursor_siguiente=%s hay_mas=%s',
-                slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
-                numero_pagina, len(docs_pagina), len(filas_pagina), nuevos_en_pagina,
-                pedidos_consultados, total_pedidos, next_cursor or '<fin>', has_more,
-            )
-            porcentaje = 5 + int(min(pedidos_consultados, total_pedidos) / max(total_pedidos, 1) * 80)
-            report_progress(
-                min(90, porcentaje),
-                f'SAP: revisados {pedidos_consultados}/{total_pedidos}; '
-                f'insertando características nuevas, ventana {fecha_desde:%d/%m/%Y}–{fecha_hasta:%d/%m/%Y}.',
-                max(0, total_pedidos - pedidos_consultados), total_pedidos,
-            )
-            if not has_more:
-                break
-            cursor_pagina = next_cursor
-
-        if not solo_lectura:
-            with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
-                conn.cursor().execute(
-                    'UPDATE OB.PedidosSapSyncConfig SET last_successful_sap_scan_date = ? WHERE id = 1',
-                    (fecha_hasta,),
-                )
-            logging.info(
-                '[SYNC-PEDIDOS-SAP][CHECKPOINT] slot=%s actualizado_hasta=%s pedidos=%s filas_nuevas=%s',
-                slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
-                fecha_hasta.isoformat(), pedidos_consultados, registros_guardados,
-            )
-
-        mensaje = (
-            f'Sincronización completada: {pedidos_consultados} pedidos revisados por SAP; '
-            f'{registros_guardados} características nuevas insertadas sin borrar datos.'
-        )
-        report_progress(100, 'Sincronización completada', 0, pedidos_consultados)
-        return jsonify({
-            'success': True, 'mensaje': mensaje,
-            'pedidos_consultados': pedidos_consultados,
-            'pedidos_procesados': pedidos_consultados,
-            'registros_guardados': registros_guardados,
-        }), 200
-    except Exception as exc:
-        logging.exception(
-            '[SYNC-PEDIDOS-SAP][FATAL] slot=%s pagina=%s cursor=%s pedidos=%s filas_nuevas=%s; '
-            'checkpoint no avanzado; error=%s',
-            slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
-            locals().get('numero_pagina', 0), locals().get('cursor_pagina', '') or '<inicio>',
-            pedidos_consultados, registros_guardados, str(exc)[:1000],
-        )
-        return jsonify({
-            'success': False,
-            'mensaje': f'Falló el descubrimiento SAP; no se avanzó el punto de control: {exc}',
-            'pedidos_consultados': pedidos_consultados,
-            'registros_guardados': registros_guardados,
-        }), 502
+    """Compatibilidad de nombre: la autosync ahora descubre candidatos en MAPEX."""
+    return _ejecutar_sincronizacion_pedidos_sap_por_fecha_entrega_sin_bloqueo(
+        progress_callback=progress_callback,
+        cancel_event=cancel_event,
+        slot_programado=slot_programado,
+    )
 
 
 def _ejecutar_sincronizacion_pedidos_sap_descubierta(
@@ -6682,6 +6553,93 @@ def _ejecutar_sincronizacion_pedidos_sap_descubierta(
         SAP_ORDER_CHARS_EXECUTION_LOCK.release()
 
 
+def _ejecutar_sincronizacion_pedidos_sap_por_fecha_entrega_sin_bloqueo(
+    progress_callback=None, cancel_event=None, slot_programado=None
+):
+    """Consulta SAP para pedidos aún pendientes de MAPEX, limitados por FechaEntrega."""
+    try:
+        if not SAP_ORDER_CHARS_URL or not SAP_ORDER_CHARS_USER or not SAP_ORDER_CHARS_PASSWORD or not SAP_ORDER_CHARS_CLIENT:
+            return jsonify({
+                'success': False,
+                'mensaje': f'Falta configurar el servicio SAP para el perfil {SAP_ORDER_CHARS_ENVIRONMENT}.',
+            }), 503
+
+        with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                'SELECT delivery_until_date FROM OB.PedidosSapSyncConfig WHERE id = 1'
+            )
+            config = cursor.fetchone()
+        if not config:
+            return jsonify({
+                'success': False,
+                'mensaje': 'Falta la fila de configuración automática SAP.',
+            }), 503
+
+        fecha_hasta = config[0].date() if isinstance(config[0], datetime) else config[0]
+        fecha_hasta = fecha_hasta or datetime.now().date()
+        if progress_callback:
+            progress_callback(5, 'Buscando pedidos MAPEX pendientes por fecha de entrega…', None, None)
+
+        pedidos_mapex = _cargar_pedidos_mapex_por_fecha_entrega(fecha_hasta)
+        if not pedidos_mapex:
+            mensaje = (
+                'No hay pedidos MAPEX pendientes con fecha de entrega hasta '
+                f'{fecha_hasta:%d/%m/%Y}.'
+            )
+            logging.info(
+                '[SYNC-PEDIDOS-SAP][MAPEX] slot=%s fecha_entrega_hasta=%s pedidos=0',
+                slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
+                fecha_hasta.isoformat(),
+            )
+            if progress_callback:
+                progress_callback(100, 'No hay pedidos MAPEX pendientes por sincronizar.', 0, 0)
+            return jsonify({
+                'success': True,
+                'mensaje': mensaje,
+                'pedidos_consultados': 0,
+                'pedidos_procesados': 0,
+                'registros_guardados': 0,
+            }), 200
+
+        documentos = [pedido for pedido, _ in pedidos_mapex]
+        delivery_dates_by_order = {
+            pedido.lstrip('0') or '0': fecha_entrega
+            for pedido, fecha_entrega in pedidos_mapex
+        }
+        logging.info(
+            '[SYNC-PEDIDOS-SAP][MAPEX] slot=%s fecha_entrega_hasta=%s pedidos=%s',
+            slot_programado.isoformat(timespec='minutes') if slot_programado else 'manual',
+            fecha_hasta.isoformat(), len(documentos),
+        )
+        response, status = _ejecutar_sincronizacion_pedidos_sap_sin_bloqueo(
+            documentos,
+            f'MAPEX (FechaEntrega hasta {fecha_hasta:%d/%m/%Y})',
+            progress_callback=progress_callback,
+            cancel_event=cancel_event,
+            delivery_dates_by_order=delivery_dates_by_order,
+        )
+        payload = response.get_json() if hasattr(response, 'get_json') else None
+        if payload and payload.get('success'):
+            payload['mensaje'] = (
+                'Sincronización completada: características guardadas para '
+                f"{payload.get('pedidos_procesados', 0)} de {len(documentos)} pedidos de MAPEX "
+                f'con FechaEntrega hasta {fecha_hasta:%d/%m/%Y}.'
+            )
+            response = jsonify(payload)
+        return response, status
+    except Exception as exc:
+        logging.exception(
+            '[SYNC-PEDIDOS-SAP][MAPEX] Error preparando pedidos por FechaEntrega.'
+        )
+        return jsonify({
+            'success': False,
+            'mensaje': f'No se pudieron cargar los pedidos MAPEX por fecha de entrega: {exc}',
+            'pedidos_consultados': 0,
+            'registros_guardados': 0,
+        }), 500
+
+
 def _ejecutar_sincronizacion_pedidos_sap(
     documentos, origen, progress_callback=None, preview_only=False, cancel_event=None
 ):
@@ -6700,7 +6658,8 @@ def _ejecutar_sincronizacion_pedidos_sap(
 
 
 def _ejecutar_sincronizacion_pedidos_sap_sin_bloqueo(
-    documentos, origen, progress_callback=None, preview_only=False, cancel_event=None
+    documentos, origen, progress_callback=None, preview_only=False, cancel_event=None,
+    delivery_dates_by_order=None,
 ):
     def report_progress(progress, stage, remaining_orders=None, total_orders=None):
         if progress_callback:
@@ -6913,11 +6872,25 @@ def _ejecutar_sincronizacion_pedidos_sap_sin_bloqueo(
                     f'SAP validó {len(pedidos_procesados_lote)} pedidos; insertando lote {numero_lote}/{total_lotes} en BBDD ({pedidos_lote})…',
                     pendientes_actuales, total_pedidos,
                 )
-                _guardar_caracteristicas_sap(
-                    pedidos_procesados_lote,
-                    filas_lote,
-                    progress_callback=reportar_progreso_bbdd,
-                )
+                if delivery_dates_by_order is None:
+                    _guardar_caracteristicas_sap(
+                        pedidos_procesados_lote,
+                        filas_lote,
+                        progress_callback=reportar_progreso_bbdd,
+                    )
+                else:
+                    _insertar_caracteristicas_sap_nuevas(
+                        filas_lote,
+                        processed_delivery_orders=[
+                            (
+                                pedido,
+                                delivery_dates_by_order.get(
+                                    pedido.lstrip('0') or '0'
+                                ),
+                            )
+                            for pedido in pedidos_procesados_lote
+                        ],
+                    )
                 registros_guardados += len(filas_lote)
 
             processed_orders.update(procesados_lote_normalizado)

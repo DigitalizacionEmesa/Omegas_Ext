@@ -4,7 +4,7 @@
 
 La pantalla de Omegas ofrece dos opciones:
 
-- **Sincronización automática SAP** no envía una lista de pedidos. El servicio ABAP descubre documentos por fecha de creación y pagina con un cursor. La aplicación guarda solo características SAP que todavía no existan; no modifica `OB.PedidosCabecera` ni `OB.PedidosLineas`, que siguen alimentándose desde MAPEX.
+- **Sincronización automática SAP** selecciona primero los pedidos de MAPEX en `OB.PedidosCabecera` por `FechaEntrega` hasta el límite configurado. Envía sus números a SAP en grupos de hasta 10 mediante el contrato manual `sales_documents`. La aplicación guarda solo características SAP que todavía no existan y registra cada pedido confirmado por SAP, también cuando no devuelve características.
 - **Sincronizar pedidos con SAP** (operación manual por lista) conserva el envío de `NumeroPedido` concretos al servicio.
 - **Sincronizar lista de pedidos** recibe un Excel `.xlsx` o CSV del usuario, extrae los números de pedido y consulta solo esos documentos en SAP. Reconoce encabezados como `Doc.vtas`, `Sales document`, `Pedido`, `NumeroPedido` o `VBELN`; también acepta una lista sin encabezado en la primera columna.
 
@@ -12,7 +12,9 @@ Ambas opciones comparten la consulta, validación y persistencia de característ
 
 El botón de archivo envía `multipart/form-data` al endpoint Omegas `/api/sincronizar-pedidos-sap-archivo`, en el campo `archivo`. Se admiten `.xlsx` y `.csv`; la cabecera del pedido puede ser `Doc.vtas`, `Sales document`, `Pedido`, `NumeroPedido` o `VBELN`. Si no reconoce una cabecera, toma los valores de la primera columna. Los duplicados se eliminan antes de consultar SAP.
 
-El backend automático envía a SAP una ventana de fechas y un cursor, no números de pedido. SAP devuelve páginas de hasta 10 documentos y sus características; la aplicación inserta las filas nuevas en BBDD sin borrar ni sustituir filas anteriores. El punto de control de fecha avanza solo al completar todas las páginas; si una consulta falla o se cancela, se conserva para reintentar con solapamiento de tres días.
+El backend automático usa la fecha de entrega que MAPEX ya importó en `OB.PedidosCabecera.FechaEntrega` para buscar pedidos pendientes hasta la fecha elegida. Después consulta sus números en SAP en grupos de hasta 10. Los pedidos confirmados quedan en `OB.PedidosSapSyncOrders`; así se evita volver a consultar pedidos sin características. Si SAP falla o se cancela un lote, los pedidos de ese lote no se registran como completados y se reintentan en el siguiente turno.
+
+El origen MAPEX es `mapexbp.his_wam_pedido_cliente.FechaEntrega`; `sync_pending_orders()` copia ese valor a `DataLakeSCCZ.OB.PedidosCabecera.FechaEntrega`, que es la columna consultada por la autosync.
 
 No se modifica el reporte `ZSDR_ORDCHAR`. El nuevo endpoint lee `VBAK`/`VBAP` por los `VBELN` recibidos y usa `VC_I_GET_CONFIGURATION`, como el reporte existente. El resultado tiene solo estas cuatro columnas: pedido, material, nombre de característica y valor.
 
@@ -26,7 +28,9 @@ Se replica el criterio de `es_caracteristica_relevante` de `/api/importar-pedido
 
 La validación se aplica tanto en el handler ABAP como en el backend Omegas.
 
-## Contrato HTTP automático (descubrimiento)
+## Contrato HTTP de descubrimiento directo por fecha de creación
+
+Este contrato queda disponible para consultas que necesiten descubrir directamente documentos SAP por fecha de creación. La autosync programada de Omegas ya no lo usa; obtiene candidatos de MAPEX por `FechaEntrega` y utiliza el contrato por lista.
 
 - Método: `POST`
 - Content-Type: `application/json`
@@ -154,7 +158,7 @@ PRE y QUA permiten consultar SAP e importar las características recibidas en `O
 
 La importación automática usa una hora de inicio local y un intervalo entero de 1 a 24 horas. Por ejemplo, inicio a las 05:00 e intervalo de 6 horas programa las consultas a las 05:00, 11:00, 17:00 y 23:00. El script idempotente `SQL/ADD_PEDIDOS_SAP_AUTO_SYNC.sql` añade el intervalo y el identificador de cada turno a instalaciones existentes.
 
-La tarea automática consulta desde la última fecha completada menos tres días hasta la fecha actual. Esto repite una ventana solapada para recuperar pedidos tras retrasos o errores; las inserciones son idempotentes por pedido, material y nombre de característica. El punto de control se actualiza al finalizar todas las páginas. El primer arranque consulta los últimos tres días. La ventana no detecta cambios de configuración en pedidos cuya fecha de creación quede fuera del solapamiento.
+La tarea automática toma como límite la fecha elegida en la configuración; si se deja vacía, usa hoy. Selecciona de `OB.PedidosCabecera` los pedidos cuya `FechaEntrega` no supera ese límite, excluye los que ya constan en `OB.PedidosSapSyncOrders` y los que ya tienen características de origen SAP en `OB.pedidos_exportados`, y consulta los restantes por lotes de hasta 10. El registro por pedido se confirma en la misma transacción que las características nuevas; así, pedidos válidos sin características no se repiten y los lotes fallidos se reintentan.
 
 El modal permite solicitar la cancelación. La petición SAP ya iniciada debe terminar; si el guardado del grupo ya comenzó, esa transacción se completa. Después no se consulta el siguiente grupo y los grupos previamente confirmados permanecen en la tabla.
 
