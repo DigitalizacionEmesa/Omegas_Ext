@@ -6379,7 +6379,10 @@ def _iniciar_job_sincronizacion_pedidos_sap(documentos, origen, documentos_loade
     return jsonify({'success': True, 'job_id': job_id}), 202
 
 
-def _guardar_caracteristicas_sap(processed_local_orders, all_rows, progress_callback=None):
+def _guardar_caracteristicas_sap(
+    processed_local_orders, all_rows, progress_callback=None,
+    processed_delivery_orders=None,
+):
     """Sustituye únicamente los pedidos confirmados por SAP en una transacción corta."""
     with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
         cursor = conn.cursor()
@@ -6420,6 +6423,23 @@ def _guardar_caracteristicas_sap(processed_local_orders, all_rows, progress_call
                             sales_document, material, characteristic_name, characteristic_value
                         ) VALUES (?, ?, ?, ?)
                     """, all_rows)
+            for pedido, fecha_entrega in processed_delivery_orders or []:
+                documento = str(pedido or '').strip()
+                if not documento:
+                    continue
+                numero = documento.lstrip('0') or '0'
+                clave = numero if numero.isdigit() else documento.upper()
+                cursor.execute("""
+                    UPDATE OB.PedidosSapSyncOrders WITH (UPDLOCK, HOLDLOCK)
+                    SET sales_document = ?, delivery_date = ?, processed_at = SYSUTCDATETIME()
+                    WHERE sales_document_key = ?
+                """, (documento, fecha_entrega, clave))
+                if cursor.rowcount == 0:
+                    cursor.execute("""
+                        INSERT INTO OB.PedidosSapSyncOrders (
+                            sales_document_key, sales_document, delivery_date, processed_at
+                        ) VALUES (?, ?, ?, SYSUTCDATETIME())
+                    """, (clave, documento, fecha_entrega))
             if progress_callback:
                 progress_callback(
                     94,
@@ -6432,96 +6452,6 @@ def _guardar_caracteristicas_sap(processed_local_orders, all_rows, progress_call
             conn.rollback()
             raise
     clear_endpoint_response_cache()
-
-
-def _insertar_caracteristicas_sap_nuevas(rows, processed_delivery_orders=None):
-    """Inserta características nuevas y registra pedidos confirmados por SAP."""
-    deduplicated = {}
-    for pedido, material, nombre, valor in rows:
-        key = (
-            str(pedido or '').strip().lstrip('0') or '0',
-            str(material or '').strip().upper(),
-            str(nombre or '').strip().upper(),
-        )
-        deduplicated.setdefault(key, (
-            str(pedido).strip(), str(material).strip(),
-            str(nombre).strip(), str(valor).strip(),
-        ))
-    processed_by_key = {}
-    for pedido, fecha_entrega in processed_delivery_orders or []:
-        documento = str(pedido or '').strip()
-        if not documento:
-            continue
-        numero = documento.lstrip('0') or '0'
-        clave = numero if numero.isdigit() else documento.upper()
-        processed_by_key.setdefault(clave, (documento, fecha_entrega))
-
-    if not deduplicated and not processed_by_key:
-        return 0
-
-    inserted = 0
-    with ConexionODBCCZ(database='DataLakeSCCZ') as conn:
-        cursor = conn.cursor()
-        conn.autocommit = False
-        try:
-            tiene_origen = _pedidos_exportados_tiene_origen(cursor)
-            for pedido, material, nombre, valor in deduplicated.values():
-                if tiene_origen:
-                    cursor.execute("""
-                        DECLARE @insertedRows TABLE (sales_document NVARCHAR(50));
-                        INSERT INTO OB.pedidos_exportados (
-                            sales_document, material, characteristic_name,
-                            characteristic_value, origen_importacion
-                        )
-                        OUTPUT INSERTED.sales_document INTO @insertedRows
-                        SELECT ?, ?, ?, ?, N'SAP'
-                        WHERE NOT EXISTS (
-                            SELECT 1 FROM OB.pedidos_exportados AS existente WITH (UPDLOCK, HOLDLOCK)
-                            WHERE (LTRIM(RTRIM(existente.sales_document)) = LTRIM(RTRIM(?))
-                               OR TRY_CONVERT(BIGINT, existente.sales_document) = TRY_CONVERT(BIGINT, ?))
-                              AND LTRIM(RTRIM(existente.material)) = LTRIM(RTRIM(?))
-                              AND UPPER(LTRIM(RTRIM(existente.characteristic_name))) = UPPER(LTRIM(RTRIM(?)))
-                        )
-                        ; SELECT COUNT(*) FROM @insertedRows;
-                    """, (pedido, material, nombre, valor, pedido, pedido, material, nombre))
-                else:
-                    cursor.execute("""
-                        DECLARE @insertedRows TABLE (sales_document NVARCHAR(50));
-                        INSERT INTO OB.pedidos_exportados (
-                            sales_document, material, characteristic_name, characteristic_value
-                        )
-                        OUTPUT INSERTED.sales_document INTO @insertedRows
-                        SELECT ?, ?, ?, ?
-                        WHERE NOT EXISTS (
-                            SELECT 1 FROM OB.pedidos_exportados AS existente WITH (UPDLOCK, HOLDLOCK)
-                            WHERE (LTRIM(RTRIM(existente.sales_document)) = LTRIM(RTRIM(?))
-                               OR TRY_CONVERT(BIGINT, existente.sales_document) = TRY_CONVERT(BIGINT, ?))
-                              AND LTRIM(RTRIM(existente.material)) = LTRIM(RTRIM(?))
-                              AND UPPER(LTRIM(RTRIM(existente.characteristic_name))) = UPPER(LTRIM(RTRIM(?)))
-                        )
-                        ; SELECT COUNT(*) FROM @insertedRows;
-                    """, (pedido, material, nombre, valor, pedido, pedido, material, nombre))
-                result_count = cursor.fetchone()
-                inserted += int(result_count[0] if result_count else 0)
-            for clave, (pedido, fecha_entrega) in processed_by_key.items():
-                cursor.execute("""
-                    UPDATE OB.PedidosSapSyncOrders WITH (UPDLOCK, HOLDLOCK)
-                    SET sales_document = ?, delivery_date = ?, processed_at = SYSUTCDATETIME()
-                    WHERE sales_document_key = ?
-                """, (pedido, fecha_entrega, clave))
-                if cursor.rowcount == 0:
-                    cursor.execute("""
-                        INSERT INTO OB.PedidosSapSyncOrders (
-                            sales_document_key, sales_document, delivery_date, processed_at
-                        ) VALUES (?, ?, ?, SYSUTCDATETIME())
-                    """, (clave, pedido, fecha_entrega))
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-    if inserted:
-        clear_endpoint_response_cache()
-    return inserted
 
 
 def _ejecutar_sincronizacion_pedidos_sap_descubierta_sin_bloqueo(
@@ -6872,25 +6802,23 @@ def _ejecutar_sincronizacion_pedidos_sap_sin_bloqueo(
                     f'SAP validó {len(pedidos_procesados_lote)} pedidos; insertando lote {numero_lote}/{total_lotes} en BBDD ({pedidos_lote})…',
                     pendientes_actuales, total_pedidos,
                 )
-                if delivery_dates_by_order is None:
-                    _guardar_caracteristicas_sap(
-                        pedidos_procesados_lote,
-                        filas_lote,
-                        progress_callback=reportar_progreso_bbdd,
-                    )
-                else:
-                    _insertar_caracteristicas_sap_nuevas(
-                        filas_lote,
-                        processed_delivery_orders=[
-                            (
-                                pedido,
-                                delivery_dates_by_order.get(
-                                    pedido.lstrip('0') or '0'
-                                ),
-                            )
-                            for pedido in pedidos_procesados_lote
-                        ],
-                    )
+                pedidos_entrega_procesados = None
+                if delivery_dates_by_order is not None:
+                    pedidos_entrega_procesados = [
+                        (
+                            pedido,
+                            delivery_dates_by_order.get(
+                                pedido.lstrip('0') or '0'
+                            ),
+                        )
+                        for pedido in pedidos_procesados_lote
+                    ]
+                _guardar_caracteristicas_sap(
+                    pedidos_procesados_lote,
+                    filas_lote,
+                    progress_callback=reportar_progreso_bbdd,
+                    processed_delivery_orders=pedidos_entrega_procesados,
+                )
                 registros_guardados += len(filas_lote)
 
             processed_orders.update(procesados_lote_normalizado)
